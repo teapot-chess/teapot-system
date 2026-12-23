@@ -17,13 +17,12 @@ systems = [
   {"colours in the pair", [colour_memory: :pair], "colour_memory=pair"},
   {"opponents by colours", [colour_memory: :opponents], "colour_memory=opponents"},
   {"floats", [float_memory: :after_c21], "float_memory_all=after_c21"},
-  {"two rules", [float_memory: :after_c21, colour_memory: :both],
-   "float_memory_all=after_c21+colour_memory=both"},
+  {"lower gets White", [colour_tie: :lower_white], "c524=lower_white"},
   {"the bar only", [bad_luck: true], "bad_luck=on"},
-  {"Teapot", [float_memory: :after_c21, colour_memory: :both, bad_luck: true],
+  {"three rules", [float_memory: :after_c21, colour_memory: :both, bad_luck: true],
    "float_memory_all=after_c21+colour_memory=both+bad_luck=on"},
-  {"Teapot", [float_memory: :after_c21, colour_memory: :both, bad_luck: true],
-   "float_memory_all=after_c21+colour_memory=both+bad_luck=on"}
+  {"Teapot", [float_memory: :after_c21, colour_memory: :both, bad_luck: true, colour_tie: :lower_white],
+   "float_memory_all=after_c21+colour_memory=both+bad_luck=on+c524=lower_white"}
 ]
 
 who_meets_whom = fn

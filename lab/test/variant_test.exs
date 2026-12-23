@@ -44,6 +44,14 @@ defmodule AinalramiLab.VariantTest do
     assert Variant.describe(all) =~ "bad_luck=true"
   end
 
+  test "White for the lower-ranked player changes 5.2.4 and no criterion" do
+    v = Variant.parse("c524=lower_white")
+    assert v.order == Variant.baseline().order
+    refute Variant.baseline?(v)
+    assert Variant.baseline?(Variant.parse("c524=higher"))
+    assert Variant.describe(v) == "c524=lower_white"
+  end
+
   test "a refusal is a game with the other colour than the one due" do
     refusals = &AinalramiLab.Rules.refusals(&1, Variant.baseline())
     assert refusals.([]) == 0

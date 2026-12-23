@@ -726,6 +726,7 @@ defmodule Ainalrami.Pairing do
       float_memory: opts[:float_memory],
       colour_memory: opts[:colour_memory],
       bad_luck: opts[:bad_luck] == true,
+      colour_tie: opts[:colour_tie],
       reference?: Ainalrami.Proof.reference?(),
       played: played,
       # After `played`, not before: a `260` group is confined to a range of
@@ -755,6 +756,7 @@ defmodule Ainalrami.Pairing do
       float_memory: nil,
       colour_memory: nil,
       bad_luck: false,
+      colour_tie: nil,
       reference?: false,
       played: nil,
       forbidden: nil,
@@ -2816,7 +2818,8 @@ defmodule Ainalrami.Pairing do
 
   # The direct bracket has FIDE's colour and float criteria written into it a
   # second time, so a round with a criterion of the Teapot system's pairs
-  # without it. `colour_memory: :pair` is none: who meets whom stays the same.
+  # without it. `colour_memory: :pair` and `colour_tie` are none: who meets whom
+  # stays the same.
   defp round_env(opts) do
     if opts[:float_memory] || opts[:bad_luck] || opts[:colour_memory] in [:opponents, :both],
       do: Map.put(env_flags(), "AINALRAMI_DIRECT", "off"),
@@ -2824,7 +2827,9 @@ defmodule Ainalrami.Pairing do
   end
 
   defp teapot?(opts),
-    do: opts[:float_memory] != nil or opts[:colour_memory] != nil or opts[:bad_luck] == true
+    do:
+      opts[:float_memory] != nil or opts[:colour_memory] != nil or opts[:bad_luck] == true or
+        opts[:colour_tie] != nil
 
   defp env_flag(ctx, name), do: Map.fetch!(ctx.env, name)
 
@@ -3304,6 +3309,9 @@ defmodule Ainalrami.Pairing do
   defp validate_opt!(:bad_luck, v) when is_boolean(v) or is_nil(v), do: :ok
   defp validate_opt!(:bad_luck, v), do: bad_opt!(:bad_luck, v)
 
+  defp validate_opt!(:colour_tie, v) when v in [nil, :lower_white], do: :ok
+  defp validate_opt!(:colour_tie, v), do: bad_opt!(:colour_tie, v)
+
   defp validate_opt!(key, v)
        when key in [
               :expected_rounds,
@@ -3340,6 +3348,9 @@ defmodule Ainalrami.Pairing do
     do: "where the whole tournament's refused colours count: :pair, :opponents, :both or nil"
 
   defp opt_expects(:bad_luck), do: "whether the bar of bad luck counts: true, false or nil"
+
+  defp opt_expects(:colour_tie),
+    do: "who gets their colour when nothing tells two players apart: :lower_white or nil"
 
   defp opt_expects(:initial_colour), do: ~s(the drawing of lots, "w" or "b", or nil to infer it)
 
@@ -10681,9 +10692,14 @@ defmodule Ainalrami.Pairing do
             # identical colour histories, so 5.2.4 was deciding, and in each
             # the engine preferred the lower TPN where the reference binary
             # preferred the higher score.
-            if {-player.points, player.rank} < {-opponent.points, opponent.rank},
-              do: p.preference,
-              else: invert(o.preference)
+            higher? = {-player.points, player.rank} < {-opponent.points, opponent.rank}
+
+            # The Teapot system's fourth rule stands in for 5.2.4: the lower
+            # ranked player gets White, whichever colour the two are due.
+            case ctx.colour_tie do
+              :lower_white -> if(higher?, do: "b", else: "w")
+              nil -> if(higher?, do: p.preference, else: invert(o.preference))
+            end
         end
     end
   end

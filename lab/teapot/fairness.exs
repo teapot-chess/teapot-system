@@ -14,8 +14,8 @@ alias Teapot.{Field, Luck, Play}
 
 systems = [
   {"FIDE Dutch", []},
-  {"without the bar", [float_memory: :after_c21, colour_memory: :both]},
-  {"Teapot", [float_memory: :after_c21, colour_memory: :both, bad_luck: true]}
+  {"three rules", [float_memory: :after_c21, colour_memory: :both, bad_luck: true]},
+  {"Teapot", [float_memory: :after_c21, colour_memory: :both, bad_luck: true, colour_tie: :lower_white]}
 ]
 
 measure = fn field, history, record, seed ->
@@ -39,6 +39,13 @@ measure = fn field, history, record, seed ->
   {trf_players, _} = Play.position(field, history)
   bars = trf_players |> Ainalrami.Pairing.bad_luck() |> Map.values() |> Enum.map(& &1.total)
   bar_share = fn test -> 100 * Enum.count(bars, test) / n end
+
+  # What the top half of the seeding gets a player, less what the other half gets.
+  lead = fn value ->
+    {top, low} = Enum.split_with(players, &(&1.rank <= div(n, 2)))
+    average = fn list -> Enum.sum(Enum.map(list, value)) / length(list) end
+    average.(top) - average.(low)
+  end
 
   repeats =
     Enum.map(players, fn p ->
@@ -72,6 +79,8 @@ measure = fn field, history, record, seed ->
     bar_4: bar_share.(&(&1 >= 4)),
     bar_5: bar_share.(&(&1 >= 5)),
     repeats: Enum.sum(repeats) / n,
+    white_lead: lead.(& &1.difference),
+    refused_lead: lead.(&Map.get(refusals, &1.rank, 0)),
     uneven: share.(&(abs(&1.difference) >= 2)),
     order: 100 * Enum.count(right, & &1) / length(right)
   }
@@ -109,6 +118,8 @@ columns = [
   bar_4: "bar 4+",
   bar_5: "bar 5+",
   repeats: "col. twice",
+  white_lead: "White lead",
+  refused_lead: "ref. lead",
   uneven: "2+ uneven",
   order: "order right"
 ]

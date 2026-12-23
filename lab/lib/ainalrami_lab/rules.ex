@@ -112,8 +112,8 @@ defmodule AinalramiLab.Rules do
   end
 
   @doc """
-  Article 5.2 under the variant: `{white, black, article}`. Only 5.2.5's
-  number depends on the variant.
+  Article 5.2 under the variant: `{white, black, article}`. What
+  depends on the variant: the Teapot system's rules, and 5.2.5's number.
   """
   def colours(pos, a, b, %Variant{} = v) do
     pa = pos.players[a]
@@ -149,6 +149,9 @@ defmodule AinalramiLab.Rules do
 
       (alt = alternate(pa.colours, pb.colours)) != nil ->
         if alt == :w, do: {b, a, "5.2.3"}, else: {a, b, "5.2.3"}
+
+      ca != nil and v.c524 == :lower_white ->
+        {lo, hi, "Teapot"}
 
       ca != nil ->
         white_if(hi, lo, ca, "5.2.4")

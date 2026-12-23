@@ -1,11 +1,11 @@
 # The Teapot system
 
-The Teapot system is FIDE Dutch (C.04.3, 2026) with three rules added. They make
+The Teapot system is FIDE Dutch (C.04.3, 2026) with four rules added. Three make
 the system remember what FIDE forgets: floats and refused colours count for the
-whole tournament, apart and together. It is not a FIDE system. The rules are off
-unless a caller asks for them with `:float_memory`, `:colour_memory` and
-`:bad_luck`; without them every round is paired exactly as Ainalrami 0.62.0 pairs
-it.
+whole tournament, apart and together. The fourth takes a small advantage away from
+the high seeds. It is not a FIDE system. The rules are off unless a caller asks for
+them with `:float_memory`, `:colour_memory`, `:bad_luck` and `:colour_tie`; without
+them every round is paired exactly as Ainalrami 0.62.0 pairs it.
 
 ## Rule 1: floats
 
@@ -64,37 +64,54 @@ bad luck, and one they were given is a point.
 The bar is also a figure to look at. `Ainalrami.Pairing.bad_luck(players)` reads
 it off any tournament, whatever system paired it.
 
+## Rule 4: White for the lower ranked
+
+Two players are due the same colour equally strongly, were refused equally often,
+have as much on their bar and never had different colours in the same round. FIDE's
+5.2.4 then gives the higher ranked player what they are due. That happens often,
+and always to the same people: high seeds get more Whites and fewer refusals.
+
+`colour_tie: :lower_white` replaces 5.2.4: **the lower ranked player gets White.**
+Are both due White, then the higher ranked is refused; are both due Black, then
+nobody notices a difference with FIDE. "Ranked" is FIDE's word (1.2): score first,
+then the starting number.
+
+It is no criterion. Alone it never changes who meets whom.
+
+## What stays FIDE's
+
 All of FIDE's criteria come first. The added ones only choose between pairings
 FIDE itself calls equally good in that bracket; today the order of article 4
 chooses between those.
 
 ## Is it applied right?
 
-The lab in `lab/` has the rules written a second time. On simulated tournaments
-with absences, forfeits and late entries, engine and lab agreed on every round
-with all three rules on, and on everybody's bar:
+The lab in `lab/` has the rules written a second time, by the same author. On
+simulated tournaments with absences, forfeits and late entries, engine and lab
+agreed on every round with all four rules on, and on everybody's bar:
 
 | players | second implementation | rounds | differences |
 |---|---|---|---|
-| 5 to 9 | tries every pairing | 17,317 | 0 |
-| 11 to 27 | the lab's matcher | 6,176 | 0 |
-| 29 to 61 | the lab's matcher | 1,134 | 0 |
+| 5 to 9 | tries every pairing | 95,771 | 0 |
+| 11 to 27 | the lab's matcher | 27,096 | 0 |
+| 29 to 61 | the lab's matcher | 5,130 | 0 |
 
-Before that rules 1 and 2 together were compared on 49,246 rounds and rule 1 alone
-on 76,026, also without a difference.
+The rules were also compared one by one and in other combinations, again without a
+difference.
 
-Does the comparison notice a mistake? Seven were put into rule 2 on purpose, one
-at a time. Six were noticed. The seventh, forgetting a refusal in the last round,
-changes almost nothing, for the reason given under rule 2.
+Does the comparison notice a mistake? Sixteen were put in on purpose, one at a
+time: seven in rule 2, five in rule 3, four in rule 4. Fifteen were noticed. The
+other, forgetting a refusal in the last round, changes almost nothing, for the
+reason given under rule 2.
 
-The engine's own 1,594 tests pass (16 more are skipped: they need other programs),
-and the lab's 45. `float_memory_test.exs`, `colour_memory_test.exs` and
-`bad_luck_test.exs` in `test/ainalrami/` hold the rules.
+The engine's own 1,602 tests pass (16 more are skipped: they need other programs),
+and the lab's 47. `float_memory_test.exs`, `colour_memory_test.exs`,
+`bad_luck_test.exs` and `lower_white_test.exs` in `test/ainalrami/` hold the rules.
 
-In 440 further rounds the three rules changed 311: 37 only in the colours, 274
-also in who meets whom. In the first bracket where the two pairings part, FIDE's
-criteria were tied every time; over the whole round they were tied in 237 of the
-274. In the other 37 a later bracket came out different because other players had
+In 440 further rounds the four rules changed 403: 133 only in the colours, 270 also
+in who meets whom. In the first bracket where the two pairings part, FIDE's
+criteria were tied every time; over the whole round they were tied in 248 of the
+270. In the other 22 a later bracket came out different because other players had
 floated into it.
 
 The checks can be repeated from the `lab` folder with `teapot/agree.exs` and
@@ -107,30 +124,42 @@ from the rating with a standard deviation of 100 points. FIDE Dutch -> Teapot.
 
 | field | tournaments | floated the same way twice or more | refused a colour twice or more | three times or more | 4 or more on the bar | nothing on the bar |
 |---|---|---|---|---|---|---|
-| 30 players, 7 rounds | 300 | 31.2% -> 25.8% | 14.2% -> 5.9% | 1.3% -> 0.1% | 16.0% -> 11.4% | 7.3% -> 2.3% |
-| 31 players, 7 rounds | 300 | 27.8% -> 22.4% | 9.5% -> 3.5% | 0.5% -> 0.0% | 7.7% -> 4.8% | 12.0% -> 5.5% |
-| 60 players, 9 rounds | 150 | 23.7% -> 14.8% | 18.1% -> 8.3% | 2.9% -> 0.2% | 14.1% -> 9.9% | 13.5% -> 2.5% |
-| 61 players, 9 rounds | 150 | 25.6% -> 15.0% | 14.2% -> 5.6% | 1.7% -> 0.2% | 10.0% -> 5.9% | 14.7% -> 3.6% |
-| 60 players, 9 rounds, wide ratings | 120 | 24.2% -> 16.3% | 14.8% -> 5.6% | 2.3% -> 0.2% | 14.0% -> 9.9% | 13.8% -> 3.4% |
-| 120 players, 9 rounds | 36 | 9.8% -> 4.1% | 12.0% -> 2.5% | 1.6% -> 0.1% | 4.3% -> 1.9% | 31.0% -> 14.2% |
+| 12 players, 7 rounds | 400 | 90.6% -> 90.1% (chance) | 27.6% -> 18.6% | 2.8% -> 0.4% | 79.6% -> **81.3%** | 0.0% -> 0.0% |
+| 20 players, 7 rounds | 300 | 56.4% -> 53.9% | 17.2% -> 9.3% | 1.9% -> 0.2% | 35.1% -> 33.8% (chance) | 1.7% -> 0.6% |
+| 30 players, 7 rounds | 300 | 31.2% -> 25.4% | 14.2% -> 5.0% | 1.3% -> 0.0% | 16.0% -> 11.0% | 7.3% -> 2.3% |
+| 31 players, 7 rounds | 300 | 27.8% -> 21.6% | 9.5% -> 3.3% | 0.5% -> 0.0% | 7.7% -> 4.6% | 12.0% -> 6.0% |
+| 60 players, 9 rounds | 150 | 23.7% -> 14.9% | 18.1% -> 6.3% | 2.9% -> 0.0% | 14.1% -> 9.1% | 13.5% -> 2.3% |
+| 61 players, 9 rounds | 150 | 25.6% -> 15.0% | 14.2% -> 5.9% | 1.7% -> 0.2% | 10.0% -> 5.6% | 14.7% -> 3.7% |
+| 60 players, 9 rounds, wide ratings | 120 | 24.2% -> 16.9% | 14.8% -> 4.7% | 2.3% -> 0.0% | 14.0% -> 9.9% | 13.8% -> 3.3% |
+| 120 players, 9 rounds | 36 | 9.8% -> 4.1% | 12.0% -> 1.4% | 1.6% -> 0.1% | 4.3% -> 2.0% | 31.0% -> 13.2% |
 
-Every difference in the table is larger than chance. Score differences, players
-two or more colours out of balance and the final order are no worse than chance
-explains in any of the six.
+"Chance" marks differences that chance can explain. From 30 players on, score
+differences and players two or more colours out of balance are no worse than chance
+explains. Smaller fields are under "What it costs".
+
+What the top half of the seeding gets more than the bottom half, a player:
+
+| field | Whites less Blacks | refused colours |
+|---|---|---|
+| 30 players, 7 rounds | 0.19 -> 0.02 | -0.22 -> -0.02 |
+| 31 players, 7 rounds | 0.15 -> 0.06 | -0.10 -> 0.07 |
+| 60 players, 9 rounds | 0.20 -> 0.08 | -0.22 -> -0.02 |
+| 61 players, 9 rounds | 0.17 -> 0.08 | -0.12 -> 0.07 |
+| 60 players, 9 rounds, wide ratings | 0.19 -> 0.02 | -0.20 -> -0.03 |
+| 120 players, 9 rounds | 0.19 -> 0.07 | -0.19 -> 0.01 |
+
+With an odd number of players the refusals tip slightly to the other side.
 
 The bar with 60 players and 9 rounds:
 
 | on the bar | 0 | 1 | 2 | 3 | 4 | 5 | 6 or more |
 |---|---|---|---|---|---|---|---|
 | FIDE Dutch | 13.5% | 28.3% | 27.6% | 16.5% | 8.2% | 3.5% | 2.3% |
-| Teapot | 2.5% | 33.8% | 41.0% | 12.8% | 5.8% | 2.9% | 1.3% |
+| Teapot | 2.3% | 35.0% | 41.0% | 12.5% | 5.1% | 2.8% | 1.1% |
 
-The average is 2.0 in both.
-
-What the bar adds to the first two rules, with 60 players: nothing on the bar 7.6%
--> 2.5%, four or more 10.5% -> 9.9%. It cannot replace them. With the bar alone
-(100 other tournaments), floated the same way twice or more was 19.6% instead of
-14.6%, and refused twice or more 11.2% instead of 7.4%.
+The bar cannot replace rules 1 and 2. With the bar alone (100 other tournaments,
+60 players), floated the same way twice or more was 19.6% instead of 14.6%, and
+refused twice or more 11.2% instead of 7.4%.
 
 `teapot/fairness.exs` in the `lab` folder plays the table's tournaments.
 
@@ -140,11 +169,13 @@ Looked at apart, because a small loss would hide in the table: the share of pair
 of players who end up in the right order, against FIDE Dutch on the same
 tournaments, with the 95% margin.
 
-| field | tournaments | Dutch | Teapot | difference |
-|---|---|---|---|---|
-| 60 players, 9 rounds | 700 | 85.06% | 84.91% | -0.15 +- 0.18 |
-| 60 players, 10 rounds | 400 | 85.51% | 85.38% | -0.13 +- 0.23 |
-| 30 players, 7 rounds | 1,500 | 83.16% | 83.14% | -0.02 +- 0.18 |
+| field | tournaments | rules | Dutch | Teapot | difference |
+|---|---|---|---|---|---|
+| 60 players, 9 rounds | 700 | 1 to 3 | 85.06% | 84.91% | -0.15 +- 0.18 |
+| 60 players, 10 rounds | 400 | 1 to 3 | 85.51% | 85.38% | -0.13 +- 0.23 |
+| 30 players, 7 rounds | 1,500 | 1 to 3 | 83.16% | 83.14% | -0.02 +- 0.18 |
+| 60 players, 9 rounds | 500 | all four | 84.91% | 84.97% | +0.06 +- 0.21 |
+| 30 players, 7 rounds | 1,200 | all four | 82.81% | 82.89% | +0.08 +- 0.22 |
 
 No loss that can be told from chance. One of up to about 0.3 points is not ruled
 out.
@@ -153,14 +184,21 @@ out.
 
 * **Fewer players get away with nothing.** The bad luck does not go away, it is
   shared: see the last column of the table.
-* **The same colour twice in a row happens about a tenth more often**: 1.04 times
-  a player instead of 0.93 over 9 rounds with 60 players. That comes with the
+* **The same colour twice in a row happens up to a tenth more often**: 1.00 times a
+  player instead of 0.93 over 9 rounds with 60 players. That comes with the
   sharing: somebody who was never refused has had alternating colours, so a first
   refusal always gives the same colour twice in a row, a later one in 68% of the
   cases under Dutch.
-* It is slower: the engine's fastest shortcut knows FIDE's rules only and is
-  switched off. In one round 7 a pairing took 19 ms instead of 3 at 60 players and
-  127 ms instead of 5 at 250. The shortcut can be taught the rules later.
+* **Very small tournaments gain little.** With 12 players and 7 rounds nearly
+  everybody has a lot on their bar and the rules cannot help it: 4 or more even goes
+  up a little. Players two or more colours out of balance go from 0.27% to 0.44%
+  (1,200 other tournaments), one more in about 50 tournaments; with 20 players
+  there is no difference. The White lead turns round at 12 players: 0.03 for the
+  top half becomes 0.16 for the bottom half.
+* **It is slower**: the engine's fastest shortcut knows FIDE's rules only and is
+  switched off. The slowest round of a tournament on an M1 Pro: 20 ms with 60
+  players, 0.4 s with 250, 1.4 s with 500, 8.5 s with 1,000. Dutch never took more
+  than 15 ms. The shortcut can be taught the rules later.
 
 ## Tried and left out
 
@@ -185,9 +223,37 @@ out.
   used after the points, is right 0.1 points more often than Buchholz Cut 1.
   Ranking by that strength *instead of* the points is right 0.5 to 1.2 points more
   often, but then somebody with fewer points can end higher.
+* **Alternating 5.2.4**, by the higher ranked player's number, as 5.2.5 does. It
+  shares the refusals between high and low seeds but gives high seeds more Whites
+  still: 0.29 instead of 0.19 with 60 players.
+* **The extra White of the last round for whoever has more on their bar.** Doubles
+  the players refused twice or more, from 7 to 14%.
+* **A livelier start.** With a wide field 90% of the games of round 1 have a
+  favourite who can expect more than 90%. A virtual point for the top half in round
+  1 halves that and moves it to round 2 (47 -> 84%). FIDE's Baku acceleration takes
+  the whole tournament from 32 to 30% but doubles the games between different
+  scores, from 14 to 28%.
 * **One more round**, for comparison: 0.3 to 0.6 points.
 
 ## What is not known
 
 * Everything above is simulated. No real tournament has been paired with it.
 * The big comparison has no absences or forfeits (the check against the lab has).
+* Engine and lab have the same author. They would share a wrong idea of a rule.
+
+## When is it done?
+
+A proposal for version 1.0. The lines were drawn after the figures were known.
+
+| | done when | today |
+|---|---|---|
+| Fairer | from 30 players on: refused twice or more at least halved, 4 or more on the bar at least a quarter lower, no half of the seeding more than 0.1 ahead in colours | yes, simulated |
+| No worse | score differences and final order: no loss that can be told from chance | yes, simulated |
+| Right | 100,000 rounds with all rules, two implementations, no difference | yes: 127,997 |
+| Fast | a round in under 1 second with 1,000 players | no: up to 8.5 s |
+| On paper | the rules in the style of C.04.3, complete enough to program from | no |
+| Real | 20 real tournaments replayed, and one played with it that the arbiter would do again | no |
+
+Until then a rule is only added if it makes something measurably fairer in nearly
+every field and nothing measurably worse. Of the ideas so far four passed; the
+others are above. After 1.0 only mistakes are mended.

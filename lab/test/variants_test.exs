@@ -92,6 +92,7 @@ defmodule AinalramiLab.VariantsTest do
           "colour_memory=pair",
           "float_memory_all=after_c21+colour_memory=both",
           "float_memory_all=after_c21+colour_memory=both+bad_luck=on",
+          "float_memory_all=after_c21+colour_memory=both+bad_luck=on+c524=lower_white",
           "move:C14:before:C10",
           "c18=paired",
           "absolute_cd=2",
@@ -118,7 +119,15 @@ defmodule AinalramiLab.VariantsTest do
            [float_memory: :after_c21, colour_memory: :both]},
           {"bad_luck=on", [bad_luck: true]},
           {"float_memory_all=after_c21+colour_memory=both+bad_luck=on",
-           [float_memory: :after_c21, colour_memory: :both, bad_luck: true]}
+           [float_memory: :after_c21, colour_memory: :both, bad_luck: true]},
+          {"c524=lower_white", [colour_tie: :lower_white]},
+          {"float_memory_all=after_c21+colour_memory=both+bad_luck=on+c524=lower_white",
+           [
+             float_memory: :after_c21,
+             colour_memory: :both,
+             bad_luck: true,
+             colour_tie: :lower_white
+           ]}
         ],
         v = Variant.parse(spec),
         t = %Tournament{players: 21, rounds: 7, absent: 0.05, forfeit: 0.05, late: 1},

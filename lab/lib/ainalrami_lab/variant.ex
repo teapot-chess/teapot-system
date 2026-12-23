@@ -19,6 +19,7 @@ defmodule AinalramiLab.Variant do
   | `float_memory_all=before_c14\\|after_c17\\|after_c21` | the Teapot system's first rule: FD and FU, at that place |
   | `colour_memory=pair\\|opponents\\|both` | its second: refused colours count in 5.2 (`pair`), as RC at the end of the order (`opponents`), or both |
   | `bad_luck=on` | its third: BL at the end of the order, and the bar in 5.2 after the refusals |
+  | `c524=higher\\|lower_white` | its fourth: with nothing else to tell them apart the higher-ranked player gets the colour they are due (the text), or the lower-ranked one gets White |
   | `c525=arrival\\|tpn\\|initial` | 5.2.5's number: the arrival numbering (the SPP's 2026-08-27 reading, the baseline), the TPN, or no parity at all (the higher-ranked player always takes the initial colour) |
   | `c18=limbo\\|paired` | [C18]/[C20]: count an MDP left in the Limbo (the baseline reading) or only MDPs paired here |
   | `c13=strong_or_absolute\\|strong_only` | [C13]: which denied preferences count |
@@ -47,6 +48,7 @@ defmodule AinalramiLab.Variant do
             float_memory: 2,
             colour_memory: nil,
             bad_luck: false,
+            c524: :higher,
             c525: :arrival,
             c18: :limbo,
             c13: :strong_or_absolute,
@@ -161,6 +163,7 @@ defmodule AinalramiLab.Variant do
     %{v | bad_luck: true, order: (v.order -- @bar) ++ @bar}
   end
 
+  defp param("c524", value, v), do: %{v | c524: choice!(value, ~w(higher lower_white))}
   defp param("c525", value, v), do: %{v | c525: choice!(value, ~w(arrival tpn initial))}
   defp param("c18", value, v), do: %{v | c18: choice!(value, ~w(limbo paired))}
   defp param("c13", value, v), do: %{v | c13: choice!(value, ~w(strong_or_absolute strong_only))}
@@ -216,6 +219,7 @@ defmodule AinalramiLab.Variant do
             :float_memory,
             :colour_memory,
             :bad_luck,
+            :c524,
             :c525,
             :c18,
             :c13,
