@@ -1,0 +1,181 @@
+defmodule Ainalrami.OptimalMatchingsTest do
+  @moduledoc """
+  `Ainalrami.OptimalMatchings` against a list of every perfect matching: the
+  weight it finds, the edges it calls tight, and the choices among all the best
+  matchings, on small random graphs with few different weights, so that ties are
+  everywhere.
+  """
+  use ExUnit.Case, async: true
+
+  alias Ainalrami.OptimalMatchings
+  alias Ainalrami.WeightedMatching
+
+  # A graph on `n` vertices: every edge there with `share` in a hundred, its weight
+  # one of `kinds` values.
+  defp graph(seed, n, share, kinds) do
+    draw = fn key, range -> :erlang.phash2({seed, key}, range) end
+
+    for i <- 0..(n - 1) do
+      for j <- (i + 1)..(n - 1)//1, draw.({:edge, i, j}, 100) < share do
+        {j, draw.({:weight, i, j}, kinds)}
+      end
+    end
+  end
+
+  defp weights(rows) do
+    for {row, i} <- Enum.with_index(rows), {j, w} <- row, into: %{}, do: {{i, j}, w}
+  end
+
+  # Every perfect matching, as `%{vertex => partner}`.
+  defp all(n, weights), do: list(Enum.to_list(0..(n - 1)), weights)
+
+  defp list([], _weights), do: [%{}]
+
+  defp list([i | rest], weights) do
+    for j <- rest, is_map_key(weights, {i, j}), others <- list(List.delete(rest, j), weights) do
+      others |> Map.put(i, j) |> Map.put(j, i)
+    end
+  end
+
+  defp total(matching, weights),
+    do: Enum.sum(for {i, j} <- matching, i < j, do: Map.fetch!(weights, {i, j}))
+
+  defp best(matchings, weights) do
+    top = matchings |> Enum.map(&total(&1, weights)) |> Enum.max(fn -> nil end)
+    Enum.filter(matchings, &(total(&1, weights) == top))
+  end
+
+  # The matchings a choice still holds, by brute force over its undecided part.
+  defp left(%{near: near, mate: mate}) do
+    weights = for {i, row} <- near, {j, w} <- row, i < j, into: %{}, do: {{i, j}, w}
+
+    near
+    |> Map.keys()
+    |> Enum.sort()
+    |> list(weights)
+    |> best(weights)
+    |> MapSet.new(&Map.merge(mate, &1))
+  end
+
+  defp cases do
+    for seed <- 1..1200 do
+      n = 2 * (1 + rem(seed, 5))
+
+      {seed, n,
+       graph(seed, n, Enum.at([100, 80, 55], rem(seed, 3)), Enum.at([1, 2, 3, 6], rem(seed, 4)))}
+    end
+  end
+
+  test "one best matching, and all of them within the tight edges" do
+    found =
+      for {seed, n, rows} <- cases() do
+        weights = weights(rows)
+        best = best(all(n, weights), weights)
+
+        case OptimalMatchings.solve(n, rows) do
+          :none ->
+            assert best == [], "seed #{seed}"
+            :none
+
+          {:ok, %{mate: mate, tight: tight}} ->
+            assert mate in best, "seed #{seed}"
+
+            for matching <- best, {i, j} <- matching do
+              assert {j, Map.fetch!(weights, {min(i, j), max(i, j)})} in elem(tight, i),
+                     "seed #{seed}: {#{i}, #{j}}"
+            end
+
+            :ok
+        end
+      end
+
+    assert Enum.count(found, &(&1 == :none)) > 50 and Enum.count(found, &(&1 == :ok)) > 500
+  end
+
+  test "settling every vertex in turn finds the first best matching" do
+    for {seed, n, rows} <- cases(),
+        weights = weights(rows),
+        [_ | _] = best <- [best(all(n, weights), weights)] do
+      {:ok, choice} = OptimalMatchings.open(n, rows)
+      assert left(choice) == MapSet.new(best), "seed #{seed}"
+
+      order = Enum.sort_by(0..(n - 1), &:erlang.phash2({seed, :order, &1}))
+
+      {_, choice} =
+        Enum.reduce(order, {best, choice}, fn v, {best, choice} ->
+          lowest = best |> Enum.map(&Map.fetch!(&1, v)) |> Enum.min()
+          best = Enum.filter(best, &(Map.fetch!(&1, v) == lowest))
+          choice = OptimalMatchings.settle(choice, v)
+          assert left(choice) == MapSet.new(best), "seed #{seed}, vertex #{v}"
+          {best, choice}
+        end)
+
+      assert choice.near == %{}
+    end
+  end
+
+  test "keeping only some pairs, and preferring a value per pair" do
+    answers =
+      for {seed, n, rows} <- cases(),
+          weights = weights(rows),
+          [_, _ | _] = best <- [best(all(n, weights), weights)] do
+        {:ok, choice} = OptimalMatchings.open(n, rows)
+        value = fn i, j -> :erlang.phash2({seed, :value, i, j}, 4) end
+
+        # The pairs all best matchings share are decided, and asked nothing.
+        sum = fn matching ->
+          Enum.sum(for {i, j} <- matching, i < j, is_map_key(choice.near, i), do: value.(i, j))
+        end
+
+        top = best |> Enum.map(sum) |> Enum.max()
+
+        assert left(OptimalMatchings.prefer(choice, value)) ==
+                 best |> Enum.filter(&(sum.(&1) == top)) |> MapSet.new(),
+               "seed #{seed}"
+
+        keep? = fn i, j -> value.(i, j) > 0 end
+
+        kept =
+          Enum.filter(best, fn matching ->
+            Enum.all?(matching, fn {i, j} ->
+              i > j or not is_map_key(choice.near, i) or keep?.(i, j)
+            end)
+          end)
+
+        case OptimalMatchings.only(choice, keep?) do
+          {:ok, choice} ->
+            assert left(choice) == MapSet.new(kept), "seed #{seed}"
+            :some
+
+          # It may miss some, but only where the dual solution has blossoms.
+          :no ->
+            if kept == [], do: :none, else: :missed
+        end
+      end
+
+    counts = Enum.frequencies(answers)
+    assert counts[:some] > 50 and counts[:none] > 50
+    assert Map.get(counts, :missed, 0) < 10
+  end
+
+  test "a graph too large for all its edges at once: as heavy as the matcher's own" do
+    for seed <- 1..12, n <- [60, 90] do
+      rows =
+        graph(
+          seed,
+          n,
+          if(rem(seed, 2) == 0, do: 100, else: 40),
+          Enum.at([3, 500, 100_000], rem(seed, 3))
+        )
+
+      weights = weights(rows)
+      {:ok, %{mate: mate, tight: tight}} = OptimalMatchings.solve(n, rows)
+      assert map_size(mate) == n
+
+      raised = for {{i, j}, w} <- weights, do: {i, j, w + 100_000 * n}
+      reference = WeightedMatching.solve(n, raised)
+      assert total(mate, weights) == total(reference, weights), "seed #{seed}"
+      for {i, j} <- reference, do: assert(List.keymember?(elem(tight, i), j, 0), "seed #{seed}")
+    end
+  end
+end

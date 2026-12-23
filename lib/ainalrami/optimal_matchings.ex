@@ -5,11 +5,10 @@ defmodule Ainalrami.OptimalMatchings do
 
   `solve/2` returns one of them and the TIGHT edges: the edges of reduced cost
   0 under an optimal dual solution. Complementary slackness says that no
-  maximum-weight perfect matching uses any other edge, so what looks like a
-  question about a graph of thousands of edges is one about a handful.
-  `resolve/2` takes that handful apart into the pairs every such matching makes
-  and, for the rest, small independent groups with all their best matchings
-  listed.
+  maximum-weight perfect matching uses any other edge, so a question about all
+  of them in a graph of thousands of edges is one about a handful of edges.
+  `open/2` and the functions after it answer such questions one after the other,
+  each time keeping only the matchings that agree with the answer.
 
   ## Solving on a few edges
 
@@ -28,6 +27,7 @@ defmodule Ainalrami.OptimalMatchings do
   more edge outweighs everything else.
   """
 
+  alias Ainalrami.CardinalityMatching
   alias Ainalrami.WeightedMatching
 
   # A graph this small is solved on all its edges at once.
@@ -204,119 +204,199 @@ defmodule Ainalrami.OptimalMatchings do
     |> Map.new(fn {row, i} -> {i, Map.new(row)} end)
   end
 
-  # ------------------------------------------------- all of them, by groups
+  # ------------------------------------------------------ choosing among them
 
   @doc """
-  A solved graph (`solve/2`) taken apart: `{:ok, forced, groups}`.
+  All the maximum-weight perfect matchings of the graph (arguments as
+  `solve/2`), to choose from step by step with `settle/2`, `only/2` and
+  `prefer/2`. `:none` when there is no perfect matching.
 
-  `forced` maps both ends of every pair that all maximum-weight perfect
-  matchings make. Each group is a list of maps like it: every way its vertices
-  can be paired in such a matching. The groups are independent - any choice from
-  each, with the forced pairs, is a maximum-weight perfect matching, and all of
-  them arise so.
-
-  `{:many, forced, groups, left}` when the listing took more than `budget` steps:
-  `left` holds the vertices of the groups not listed.
-
-  A vertex with one tight edge is paired along it; without the two, others may
-  have one left. What remains falls into connected groups. A perfect matching of
-  the tight edges need not be a best one where the dual solution has blossoms, but
-  a matching is a best one exactly when each group is paired as heavily as it can
-  be: the best weight of the whole is the sum of the groups' best weights.
+  A choice is `%{mate:, near:, total:}`: `mate` is one of the matchings left;
+  `near` the tight edges of the vertices whose partner is not known yet, and
+  `total` what those pairs weigh together. Every other vertex has the partner
+  `mate` gives it in all the matchings left.
   """
-  def resolve(%{n: n, tight: tight}, budget \\ 20_000) do
-    near = Map.new(0..(n - 1)//1, fn v -> {v, Map.new(elem(tight, v))} end)
-    {near, forced} = strip(near, for({v, row} <- near, map_size(row) == 1, do: v), %{})
+  def open(n, rows) do
+    with {:ok, %{mate: mate, tight: tight}} <- solve(n, rows) do
+      near = Map.new(0..(n - 1)//1, fn v -> {v, Map.new(elem(tight, v))} end)
+      {:ok, strip(near, mate)}
+    end
+  end
 
-    {listed, left, _budget} =
+  @doc """
+  Of the matchings left, those that give `v` the lowest numbered partner any of
+  them does.
+
+  A partner comes into question only over a tight edge. Whether some matching has
+  the pair `{v, u}` is one search: take both out, and look for a way to pair the
+  partners they leave behind. No such way, no such matching. With one, the
+  matching found is a best one if it weighs what the others do, which it always
+  does without blossoms in the dual solution; if it weighs less, the rest is
+  solved again for the answer.
+  """
+  def settle(%{near: near} = choice, v) do
+    case near do
+      %{^v => row} -> row |> Map.keys() |> Enum.sort() |> first_partner(choice, v)
+      _ -> choice
+    end
+  end
+
+  defp first_partner([u | others], %{mate: mate} = choice, v) do
+    if Map.fetch!(mate, v) == u do
+      fix(choice, v, u, mate)
+    else
+      case with_pair(choice, v, u) do
+        {:ok, mate} -> fix(choice, v, u, mate)
+        :no -> first_partner(others, choice, v)
+      end
+    end
+  end
+
+  @doc """
+  Of the matchings left, those whose undecided pairs all pass `keep?`, asked with
+  the lower number first; `:no` when that cannot be shown to leave any.
+  """
+  def only(%{near: near, mate: mate, total: total}, keep?) do
+    near =
+      Map.new(near, fn {v, row} ->
+        {v, Map.filter(row, fn {u, _} -> if(v < u, do: keep?.(v, u), else: keep?.(u, v)) end)}
+      end)
+
+    kept =
+      for {v, row} <- near, u = Map.fetch!(mate, v), is_map_key(row, u), into: %{}, do: {v, u}
+
+    adj = fn v -> near |> Map.fetch!(v) |> Map.keys() end
+
+    paired =
       near
-      |> groups()
-      |> Enum.sort_by(&length/1)
-      |> Enum.reduce({[], [], budget}, fn group, {listed, left, budget} ->
-        case list_best(near, group, budget) do
-          {:ok, best, budget} -> {[best | listed], left, budget}
-          :many -> {listed, group ++ left, budget}
+      |> Map.keys()
+      |> Enum.sort()
+      |> Enum.reduce_while(kept, fn v, kept ->
+        if is_map_key(kept, v) do
+          {:cont, kept}
+        else
+          case CardinalityMatching.augment_from(adj, kept, v, MapSet.new()) do
+            {:ok, kept} -> {:cont, kept}
+            :none -> {:halt, :no}
+          end
         end
       end)
 
-    {listed, forced} =
-      Enum.reduce(listed, {[], forced}, fn
-        [one], {listed, forced} -> {listed, Map.merge(forced, one)}
-        several, {listed, forced} -> {[several | listed], forced}
-      end)
-
-    if left == [], do: {:ok, forced, listed}, else: {:many, forced, listed, Enum.sort(left)}
+    if paired != :no and weight(near, paired) == total,
+      do: {:ok, strip(near, Map.merge(mate, paired))},
+      else: :no
   end
 
-  defp strip(near, [], forced), do: {near, forced}
+  @doc """
+  Of the matchings left, those with the largest sum of `value` over their
+  undecided pairs: a non-negative integer, asked with the lower number first.
+  """
+  def prefer(%{near: near, mate: mate} = choice, value) do
+    if near == %{} do
+      choice
+    else
+      near =
+        Map.new(near, fn {v, row} ->
+          {v, Map.new(row, fn {u, w} -> {u, {w, value.(min(v, u), max(v, u))}} end)}
+        end)
 
-  defp strip(near, [v | queue], forced) do
+      top =
+        Enum.reduce(near, 0, fn {_, row}, acc ->
+          Enum.reduce(row, acc, fn {_, {_, x}}, acc -> max(acc, x) end)
+        end)
+
+      span = top * div(map_size(near), 2) + 1
+
+      near =
+        Map.new(near, fn {v, row} ->
+          {v, Map.new(row, fn {u, {w, x}} -> {u, w * span + x} end)}
+        end)
+
+      {:ok, paired, tight} = solve_part(near)
+      strip(tight, Map.merge(mate, paired))
+    end
+  end
+
+  # The matchings left with the pair `{v, u}`, one of them as `mate`.
+  defp with_pair(%{near: near, mate: mate, total: total}, v, u) do
+    [v2, u2] = [Map.fetch!(mate, v), Map.fetch!(mate, u)]
+    held = mate |> Map.take(Map.keys(near)) |> Map.drop([v, u, v2, u2])
+    adj = fn x -> near |> Map.fetch!(x) |> Map.keys() end
+
+    case CardinalityMatching.augment_from(adj, held, v2, MapSet.new([v, u])) do
+      {:ok, paired} ->
+        paired = paired |> Map.put(v, u) |> Map.put(u, v)
+
+        if weight(near, paired) == total do
+          {:ok, Map.merge(mate, paired)}
+        else
+          rest = without(without(near, v), u)
+          # `weight/2` counts a pair at both ends.
+          own = 2 * (near |> Map.fetch!(v) |> Map.fetch!(u))
+
+          with {:ok, paired, _tight} <- solve_part(rest),
+               true <- weight(rest, paired) + own == total do
+            {:ok, mate |> Map.merge(paired) |> Map.put(v, u) |> Map.put(u, v)}
+          else
+            _ -> :no
+          end
+        end
+
+      :none ->
+        :no
+    end
+  end
+
+  # `solve/2` on the graph `near`: `{:ok, mate, tight}` in its own numbers.
+  defp solve_part(near) do
+    names = near |> Map.keys() |> Enum.sort()
+    number = names |> Enum.with_index() |> Map.new()
+    name = List.to_tuple(names)
+
+    least =
+      Enum.reduce(near, nil, fn {_, row}, acc -> Enum.reduce(row, acc, &min(elem(&1, 1), &2)) end)
+
+    rows =
+      for v <- names do
+        for({u, w} <- Map.fetch!(near, v), u > v, do: {Map.fetch!(number, u), w - least})
+        |> Enum.sort()
+      end
+
+    with {:ok, %{mate: mate, tight: tight}} <- solve(map_size(near), rows) do
+      mate = Map.new(mate, fn {i, j} -> {elem(name, i), elem(name, j)} end)
+
+      tight =
+        Map.new(names, fn v ->
+          row = elem(tight, Map.fetch!(number, v))
+          {v, Map.new(row, fn {j, w} -> {elem(name, j), w + least} end)}
+        end)
+
+      {:ok, mate, tight}
+    end
+  end
+
+  defp fix(%{near: near}, v, u, mate), do: near |> without(v) |> without(u) |> strip(mate)
+
+  # A vertex with one tight edge is paired along it in every matching left, and
+  # without the two others may have one left. What remains is undecided.
+  defp strip(near, mate) do
+    near = strip_from(near, for({v, row} <- near, map_size(row) == 1, do: v))
+    %{near: near, mate: mate, total: weight(near, mate)}
+  end
+
+  defp strip_from(near, []), do: near
+
+  defp strip_from(near, [v | queue]) do
     case near do
       %{^v => row} when map_size(row) == 1 ->
         [u] = Map.keys(row)
-        {others, near} = Map.pop!(near, u)
-        others = Map.delete(others, v)
-        near = Map.delete(near, v)
-
-        {near, queue} =
-          Enum.reduce(others, {near, queue}, fn {x, _}, {near, queue} ->
-            row = Map.delete(Map.fetch!(near, x), u)
-            near = Map.put(near, x, row)
-            {near, if(map_size(row) == 1, do: [x | queue], else: queue)}
-          end)
-
-        strip(near, queue, forced |> Map.put(u, v) |> Map.put(v, u))
+        others = near |> Map.fetch!(u) |> Map.delete(v) |> Map.keys()
+        near = near |> without(v) |> without(u)
+        strip_from(near, for(x <- others, map_size(Map.fetch!(near, x)) == 1, do: x) ++ queue)
 
       _ ->
-        strip(near, queue, forced)
+        strip_from(near, queue)
     end
-  end
-
-  defp groups(near) when map_size(near) == 0, do: []
-
-  defp groups(near) do
-    {start, _} = :maps.next(:maps.iterator(near)) |> then(fn {v, row, _} -> {v, row} end)
-    reached = reach([start], %{start => true}, near)
-    [Map.keys(reached) | groups(Map.drop(near, Map.keys(reached)))]
-  end
-
-  defp reach([], seen, _near), do: seen
-
-  defp reach([v | queue], seen, near) do
-    {queue, seen} =
-      Enum.reduce(Map.fetch!(near, v), {queue, seen}, fn {u, _}, {queue, seen} ->
-        if is_map_key(seen, u), do: {queue, seen}, else: {[u | queue], Map.put(seen, u, true)}
-      end)
-
-    reach(queue, seen, near)
-  end
-
-  # Every heaviest perfect matching of one group: the vertex with the fewest
-  # edges left is paired next, each way in turn.
-  defp list_best(near, group, budget) do
-    {best, list, budget} = extend(Map.take(near, group), %{}, 0, {nil, [], budget})
-    if best == nil, do: raise("OptimalMatchings: a group without a perfect matching")
-    {:ok, list, budget}
-  catch
-    :throw, :too_many -> :many
-  end
-
-  defp extend(near, pairs, w, {best, list, budget}) when map_size(near) == 0 do
-    cond do
-      best == nil or w > best -> {w, [pairs], budget}
-      w == best -> {best, [pairs | list], budget}
-      true -> {best, list, budget}
-    end
-  end
-
-  defp extend(near, pairs, w, {best, list, budget}) do
-    if budget <= 0, do: throw(:too_many)
-    {v, row} = Enum.min_by(near, fn {v, row} -> {map_size(row), v} end)
-
-    Enum.reduce(row, {best, list, budget - 1}, fn {u, wu}, acc ->
-      rest = without(without(near, v), u)
-      extend(rest, pairs |> Map.put(u, v) |> Map.put(v, u), w + wu, acc)
-    end)
   end
 
   defp without(near, v) do
@@ -325,5 +405,10 @@ defmodule Ainalrami.OptimalMatchings do
     Enum.reduce(row, near, fn {u, _}, near ->
       %{near | u => Map.delete(Map.fetch!(near, u), v)}
     end)
+  end
+
+  # What the pairs of the vertices in `near` weigh, each counted twice.
+  defp weight(near, mate) do
+    Enum.reduce(near, 0, fn {v, row}, acc -> acc + Map.fetch!(row, Map.fetch!(mate, v)) end)
   end
 end

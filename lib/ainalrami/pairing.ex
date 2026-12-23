@@ -6000,150 +6000,109 @@ defmodule Ainalrami.Pairing do
   ## ---------- the best matchings ----------
   #
   # A larger bracket with rungs of the Teapot system's own. The small bracket's
-  # argument holds at any size - the filters are choices among the heaviest
-  # perfect matchings of the bracket's graph - and what makes a list too long
-  # there is mostly pairs that all of them share. `Ainalrami.OptimalMatchings`
-  # solves the graph once, on weights that hold only what can differ here
-  # (`narrow_rows/9`), and returns those shared pairs and, for the rest,
-  # independent groups with every best way to pair each. With the opponents'
-  # ratings in the ladder there is seldom more left than a few pairs that could
-  # swap.
+  # argument holds at any size: the filters are choices among the heaviest
+  # perfect matchings of the bracket's graph. Instead of listing them all,
+  # `Ainalrami.OptimalMatchings` solves the graph once, on weights that hold only
+  # what can differ in this bracket (`narrow_rows/9`), and keeps the edges such
+  # a matching can use. With the opponents' ratings in the ladder those are
+  # seldom more than the pairs of one matching and a few that could swap.
+  # The filters then ask their questions of that:
   #
-  # The filters' decisions can then be made group by group (`best_choice/6`),
-  # since each is one of these, and a choice in one group leaves the others
-  # as they were:
-  #
-  #   * 4.2 and 4.3 go through the MDPs in rank order, and ask of each what some
-  #     matching left can do for that one player;
-  #   * 4.5 keeps the largest sum over the pairs of a value of the pair, so each
-  #     group its own largest;
-  #   * 4.6, 4.7 and 4.8 go through the players in a fixed order and again ask
-  #     of each what some matching left can do. The first two stop once every
-  #     exchange is found (one early, in 4.7: the sum 4.5 fixed names the last).
-  #     Going on instead changes nothing: whoever comes after is then the same
-  #     in every matching left.
-  #
-  # `resolve/2` gives up on a group with too many ways to pair it, and the
-  # filters pair the bracket as before.
+  #   * 4.2: no MDP may have a choice between a resident and the stand-in; where
+  #     one has, the bracket is left to the filters;
+  #   * 4.3: each MDP in rank order takes the best-ranked resident some matching
+  #     left gives it (`OptimalMatchings.settle/2`);
+  #   * 4.4: the rest of the residents and their halves follow;
+  #   * 4.5-4.7: if some matching left has S1 against S2, that is the fewest
+  #     exchanges there can be - none - and only such matchings stay
+  #     (`OptimalMatchings.only/2`). Otherwise the three filters are one sum over
+  #     the pairs (`exchange_order/3`) and the matchings with the largest stay
+  #     (`OptimalMatchings.prefer/2`);
+  #   * 4.8: each paired-down player in rank order takes the best-ranked partner
+  #     some matching left gives them.
   defp direct_optimum(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?, stuck?) do
     wl = local_graph_length(nsgb)
     rows = narrow_rows(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?)
 
-    solved =
-      case OptimalMatchings.solve(wl, rows) do
-        {:ok, solved} -> solved
+    choice =
+      case OptimalMatchings.open(wl, rows) do
+        {:ok, choice} -> choice
         :none -> throw({:direct_abort, :no_perfect})
       end
 
-    case OptimalMatchings.resolve(solved) do
-      {:ok, forced, groups} ->
-        chosen = best_choice(forced, groups, arr, sgb, nsgb, wl)
-
-        result =
-          chosen_result(chosen, List.to_tuple(rows), arr, m, sgb, nsgb, wsgb, ctx, pool, stuck?)
-
-        cert_count(ctx, :direct_optimum_ok)
-        result
-
-      {:many, _forced, _groups, _left} ->
-        throw({:direct_abort, :many_ties})
-    end
+    mate = best_choice(choice, sgb, nsgb, ctx).mate
+    chosen = List.to_tuple(for v <- 0..(wl - 1)//1, do: Map.fetch!(mate, v))
+    adj = List.to_tuple(rows)
+    result = chosen_result(chosen, adj, arr, m, sgb, nsgb, wsgb, ctx, pool, stuck?)
+    cert_count(ctx, :direct_optimum_ok)
+    result
   end
 
-  # The filters on the groups `OptimalMatchings.resolve/2` returns: every
-  # vertex's partner, as a tuple.
-  defp best_choice(forced, groups, arr, sgb, nsgb, wl) do
-    inside? = fn p -> p >= sgb and p < nsgb end
-
-    # Keep the ways with `pred`, if there are any.
-    some = fn ways, pred ->
-      case Enum.filter(ways, pred) do
-        [] -> ways
-        kept -> kept
-      end
-    end
-
-    least = fn ways, v ->
-      best = ways |> Enum.map(&Map.fetch!(&1, v)) |> Enum.min()
-      Enum.filter(ways, &(Map.fetch!(&1, v) == best))
-    end
-
-    # Filters 4.2-4.3. How many of a score's MDPs are inside must be the same
-    # every way, as `small_stages/5` asks of its list.
-    groups =
-      Enum.map(groups, fn [way | _] = ways ->
-        mdps = for v <- Enum.sort(Map.keys(way)), v < sgb, do: v
-
-        for {_, same_score} <- Enum.group_by(mdps, &elem(arr, &1).points) do
-          count = fn way -> Enum.count(same_score, &inside?.(Map.fetch!(way, &1))) end
-          if Enum.any?(ways, &(count.(&1) != count.(way))), do: throw({:direct_abort, :tied_read})
+  defp best_choice(choice, sgb, nsgb, ctx) do
+    # Filters 4.2-4.3.
+    choice =
+      Enum.reduce(0..(sgb - 1)//1, choice, fn mdp, choice ->
+        case choice.near do
+          %{^mdp => %{^nsgb => _}} -> throw({:direct_abort, :mdp_may_float})
+          _ -> OptimalMatchings.settle(choice, mdp)
         end
-
-        ways =
-          Enum.reduce(mdps, ways, fn v, ways -> some.(ways, &inside?.(Map.fetch!(&1, v))) end)
-
-        mdps
-        |> Enum.filter(&inside?.(Map.fetch!(hd(ways), &1)))
-        |> Enum.reduce(ways, &least.(&2, &1))
       end)
 
-    # Filter 4.4. The MDPs' partners are settled now, and so is how many pairs
-    # the rest of the residents make among themselves.
-    one = Enum.reduce(groups, forced, &Map.merge(&2, hd(&1)))
-    taken = for v <- 0..(sgb - 1)//1, p = Map.fetch!(one, v), into: %{}, do: {p, true}
+    # Filter 4.4.
+    taken = for v <- 0..(sgb - 1)//1, into: %{}, do: {Map.fetch!(choice.mate, v), true}
     remainder = Enum.reject(sgb..(nsgb - 1)//1, &is_map_key(taken, &1))
     index = remainder |> Enum.with_index() |> Map.new()
-    rp = Enum.count(remainder, &(Map.fetch!(one, &1) < &1))
+    rp = Enum.count(remainder, &(Map.fetch!(choice.mate, &1) < &1))
+    first? = fn v -> Map.fetch!(index, v) < rp end
 
-    settled =
-      Enum.reduce(groups, forced, fn ways, settled ->
-        Map.merge(settled, settle_group(ways, index, rp, some, least))
-      end)
+    # Filters 4.5-4.7. A pair with the stand-in has the member first.
+    choice =
+      if choice.near == %{} do
+        choice
+      else
+        case OptimalMatchings.only(choice, fn a, b ->
+               if(b == nsgb, do: not first?.(a), else: first?.(a) and not first?.(b))
+             end) do
+          {:ok, choice} ->
+            choice
 
-    List.to_tuple(for v <- 0..(wl - 1)//1, do: Map.fetch!(settled, v))
+          :no ->
+            cert_count(ctx, :direct_optimum_exchanges)
+            OptimalMatchings.prefer(choice, exchange_order(index, rp, nsgb))
+        end
+      end
+
+    # Filter 4.8.
+    Enum.reduce(remainder, choice, fn v, choice ->
+      p = Map.fetch!(choice.mate, v)
+      if p > v and p < nsgb, do: OptimalMatchings.settle(choice, v), else: choice
+    end)
   end
 
-  # Filters 4.5-4.8 on one group.
-  defp settle_group([way], _index, _rp, _some, _least), do: way
+  # Filters 4.5-4.7 as one value per pair, from its earlier member's place in
+  # the remainder: first the pairs that start in S1, as many as there can be
+  # (the fewest exchanges); then the smallest sum of the places (4.5); then, from
+  # the last of S1 up, who does not start a pair (4.6); then, from the first of
+  # S2 down, who does (4.7). The last two are read as binary numbers, a digit per
+  # player, so the player asked first outweighs all others together. How
+  # many pairs there are, and how many start in S1, is the same in every
+  # matching by the time it matters, so a value may count from any zero.
+  defp exchange_order(index, rp, nsgb) do
+    size = map_size(index)
+    joiners = Integer.pow(2, size - rp)
+    leavers = Integer.pow(2, rp)
+    [wide, wider] = [joiners * leavers * (rp + 1), size * size + 1]
 
-  defp settle_group([way | _] = ways, index, rp, some, least) do
-    members = way |> Map.keys() |> Enum.filter(&is_map_key(index, &1)) |> Enum.sort()
+    fn
+      _member, ^nsgb ->
+        0
 
-    down? = fn way, v ->
-      p = Map.fetch!(way, v)
-      p > v and is_map_key(index, p)
-    end
+      a, _b ->
+        place = Map.fetch!(index, a)
 
-    value = fn way ->
-      Enum.reduce(members, {0, 0}, fn v, {firsts, places} = acc ->
-        if down?.(way, v) do
-          idx = Map.fetch!(index, v)
-          {firsts + bit(idx < rp), places - idx}
-        else
-          acc
-        end
-      end)
-    end
-
-    top = ways |> Enum.map(value) |> Enum.max()
-    ways = Enum.filter(ways, &(value.(&1) == top))
-    {s1, s2} = Enum.split_with(members, &(Map.fetch!(index, &1) < rp))
-
-    ways =
-      s1
-      |> Enum.reverse()
-      |> Enum.reduce(ways, fn v, ways -> some.(ways, &(not down?.(&1, v))) end)
-
-    ways = Enum.reduce(s2, ways, fn v, ways -> some.(ways, &down?.(&1, v)) end)
-
-    ways =
-      Enum.reduce(members, ways, fn v, ways ->
-        if down?.(hd(ways), v), do: least.(ways, v), else: ways
-      end)
-
-    case ways do
-      [way] -> way
-      _ -> throw({:direct_abort, :tied_read})
+        if place < rp,
+          do: (wider + size - place) * wide + (leavers - Integer.pow(2, place)) * joiners,
+          else: (size - place) * wide + Integer.pow(2, size - 1 - place)
     end
   end
 
