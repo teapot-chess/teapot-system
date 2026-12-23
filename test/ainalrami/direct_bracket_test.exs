@@ -107,6 +107,59 @@ defmodule Ainalrami.DirectBracketTest do
     end
   end
 
+  # With rungs of the Teapot system's own the walk gives way to the best matchings
+  # (`Ainalrami.Pairing`'s "the best matchings"), and the small bracket reads the
+  # longer ladder. Every rule by itself and all of them together.
+  @teapot [
+    [
+      float_memory: :after_c21,
+      colour_memory: :both,
+      bad_luck: true,
+      colour_tie: :lower_white,
+      opposition: true
+    ],
+    [opposition: true],
+    [bad_luck: true],
+    [float_memory: :before_c14],
+    [colour_memory: :opponents]
+  ]
+
+  @tag timeout: 600_000
+  test "with the Teapot system's rules the best matchings answer as the stages do" do
+    System.put_env("AINALRAMI_CERT", "force")
+    System.put_env("AINALRAMI_CERT_STATS", "1")
+
+    {rounds, stats} =
+      for {_label, seeds, range, env} <- @axes,
+          {rules, i} <- Enum.with_index(@teapot),
+          reduce: {0, %{}} do
+        acc ->
+          with_env(env, fn ->
+            # All five on a third of the seeds, each by itself on a few others.
+            seeds
+            |> Enum.filter(&(rem(&1, 12) in if(i == 0, do: [0, 1, 2, 3], else: [3 + i])))
+            |> Enum.reduce(acc, fn seed, {rounds, stats} ->
+              {n, s} = play(seed, range, rules)
+              {rounds + n, Map.merge(stats, s, fn _k, a, b -> a + b end)}
+            end)
+          end)
+      end
+
+    assert rounds > 800
+
+    # Brackets the best matchings answered, some of them with more than one of
+    # them left and S1 not wholly against S2; none by the walk.
+    assert Map.get(stats, :direct_optimum_ok, 0) > 300
+    assert Map.get(stats, :direct_optimum_exchanges, 0) > 0
+    assert Map.get(stats, :direct_small_ok, 0) > 0
+    assert Map.get(stats, :direct_ok, 0) == 0
+
+    for kind <- [:last, :even, :odd, :odd_bye_group, :even_odd_field, :odd_zero_group, :empty] do
+      assert Map.get(stats, {:direct_field_checked, kind}, 0) > 0,
+             "no #{kind} bracket was answered directly: #{inspect(stats)}"
+    end
+  end
+
   # The pruned walk (`Ainalrami.Pairing`'s "The pruned walk") takes over
   # from a plain walk past its budget; with that budget at nothing, every
   # walk is the pruned one, and each answer is still held to the stages'.
@@ -135,7 +188,7 @@ defmodule Ainalrami.DirectBracketTest do
     assert Map.get(stats, :direct_pruned_ok, 0) > 0, "the pruned walk never answered"
   end
 
-  defp play(seed, range) do
+  defp play(seed, range, rules \\ []) do
     {rounds, player_count, forbidden, roster} = Fuzz.begin!(seed, 9, range)
 
     {n, _players, stats} =
@@ -144,12 +197,13 @@ defmodule Ainalrami.DirectBracketTest do
         {active, pending} = Fuzz.reveal_late_entrants(players, round)
         active = Fuzz.assign_requested_byes(active)
 
-        opts = [
-          expected_rounds: rounds,
-          forbidden_pairs: forbidden,
-          initial_colour: String.downcase(Fuzz.initial_colour()),
-          point_system: Fuzz.point_system()
-        ]
+        opts =
+          [
+            expected_rounds: rounds,
+            forbidden_pairs: forbidden,
+            initial_colour: String.downcase(Fuzz.initial_colour()),
+            point_system: Fuzz.point_system()
+          ] ++ rules
 
         System.put_env("AINALRAMI_DIRECT", "check")
         checked = pair(active, opts)

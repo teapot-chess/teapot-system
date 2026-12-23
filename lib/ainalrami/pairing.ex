@@ -6003,7 +6003,7 @@ defmodule Ainalrami.Pairing do
   # argument holds at any size: the filters are choices among the heaviest
   # perfect matchings of the bracket's graph. Instead of listing them all,
   # `Ainalrami.OptimalMatchings` solves the graph once, on weights that hold only
-  # what can differ in this bracket (`narrow_rows/9`), and keeps the edges such
+  # what can differ in this bracket (`narrow_rows/8`), and keeps the edges such
   # a matching can use. With the opponents' ratings in the ladder those are
   # seldom more than the pairs of one matching and a few that could swap.
   # The filters then ask their questions of that:
@@ -6022,7 +6022,7 @@ defmodule Ainalrami.Pairing do
   #     some matching left gives them.
   defp direct_optimum(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?, stuck?) do
     wl = local_graph_length(nsgb)
-    rows = narrow_rows(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?)
+    rows = narrow_rows(arr, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?)
 
     choice =
       case OptimalMatchings.open(wl, rows) do
@@ -6113,14 +6113,14 @@ defmodule Ainalrami.Pairing do
   # in an odd bracket, one edge to the stand-in. So a rung that is the same for
   # every edge of a kind says nothing here, another may count from its least
   # value, and its radix need not be larger than what `pairs` edges can add up
-  # to. The field's own weights are wide enough for any bracket of the round;
-  # these are often a tenth as long, and mostly fit the machine's own integers.
+  # to. The field's own weights are wide enough for any bracket of the round: with
+  # all five rules 370 to 460 bits in a field of 1,000, against 40 to 120 here.
   #
   # A rung is read off the ladder itself, but not for every edge: apart from HV
   # and OP, which are worked out per pair, all of them are functions of what
   # `rung_class/3` lists of either player and of which of the two is placed
   # higher. So the ladder is asked once for every two classes.
-  defp narrow_rows(arr, _m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?) do
+  defp narrow_rows(arr, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?) do
     pairs = div(nsgb, 2)
     {classes, first, last} = rung_classes(arr, sgb, nsgb, ctx)
     count = map_size(first)
@@ -6231,10 +6231,12 @@ defmodule Ainalrami.Pairing do
     {most, pairs * 2 * most + 1}
   end
 
+  @pair_rungs ["HV upper half against lower", "OP opposition so far"]
+
   # A pair's rungs less HV and OP, in ladder order.
   defp shared_rungs(a, b, reach, ctx, single_bye?) do
     for {label, value, _span} <- edge_rungs(a, b, reach, ctx, ctx.bands, single_bye?),
-        label not in ["HV upper half against lower", "OP opposition so far"],
+        label not in @pair_rungs,
         do: value
   end
 
@@ -6248,7 +6250,7 @@ defmodule Ainalrami.Pairing do
 
     c8 = fn value ->
       for {label, _, _} <- edge_rungs(p, p, 0, ctx, ctx.bands, false),
-          label not in ["HV upper half against lower", "OP opposition so far"],
+          label not in @pair_rungs,
           do: if(label == "C8 pairs next bracket", do: value, else: 0)
     end
 

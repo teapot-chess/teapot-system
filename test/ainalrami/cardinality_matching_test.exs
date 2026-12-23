@@ -108,6 +108,48 @@ defmodule Ainalrami.CardinalityMatchingTest do
     end)
   end
 
+  # Who can be left out in place of the one left out now, and the matching that
+  # does it.
+  test "every vertex that can be exposed instead of the root, with its matching" do
+    rng = :rand.seed_s(:exsss, {53, 59, 61})
+
+    {_rng, found} =
+      Enum.reduce(1..400, {rng, 0}, fn _, {rng, found} ->
+        {k, rng} = :rand.uniform_s(4, rng)
+        n = 2 * k + 1
+        {edges, rng} = random_sparse_edges(n, 3, rng)
+        adj = adjacency(n, edges)
+        match = CardinalityMatching.maximum(adj)
+
+        case Enum.reject(0..(n - 1), &is_map_key(match, &1)) do
+          [root] ->
+            {set, links} = CardinalityMatching.exposed_instead(adj, match, root, MapSet.new())
+
+            for v <- 0..(n - 1) do
+              others = Enum.reject(0..(n - 1), &(&1 == v))
+              live = Enum.reject(edges, fn {a, b} -> v in [a, b] end)
+              assert MapSet.member?(set, v) == (nu(others, live) == div(n, 2))
+
+              if MapSet.member?(set, v) do
+                other = CardinalityMatching.expose(match, v, links)
+                assert Enum.sort(Map.keys(other)) == others
+
+                assert Enum.all?(other, fn {a, b} ->
+                         other[b] == a and {min(a, b), max(a, b)} in edges
+                       end)
+              end
+            end
+
+            {rng, found + 1}
+
+          _ ->
+            {rng, found}
+        end
+      end)
+
+    assert found > 100
+  end
+
   # Larger graphs than exhaustive search can take, where blossoms nest
   # (the groups `contract/4` merges): the size against the weighted matcher
   # with every weight equal, and the search over a neighbour FUNCTION - the
