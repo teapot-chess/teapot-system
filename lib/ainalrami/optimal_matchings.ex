@@ -12,10 +12,13 @@ defmodule Ainalrami.OptimalMatchings do
 
   ## Solving on a few edges
 
-  `Ainalrami.WeightedMatching` is given only some of the edges: for every
-  vertex its heaviest ones and those to the vertices half the graph away, which
-  is where a Swiss bracket pairs. Its answer comes with duals, and one pass over
-  ALL edges looks for one whose reduced cost is negative. The worst of those are
+  `Ainalrami.WeightedMatching` is given only some of the edges. To know which, half
+  of the vertices are solved first, in the same way: every other vertex of the
+  first half with the one half the graph further on, which is where a Swiss bracket
+  pairs. That prices those vertices, and from them the others; every vertex then
+  starts with the edges of least reduced cost at these prices. The matcher's
+  answer comes with duals, and one pass over ALL edges looks for one whose
+  reduced cost is negative. The worst of those are
   added and the matcher carries on from the duals it had. When no edge is left
   the duals are feasible for the whole graph and tight on the matching - the
   certificate of optimality in the whole graph (the same linear program, the
@@ -32,10 +35,10 @@ defmodule Ainalrami.OptimalMatchings do
 
   # A graph this small is solved on all its edges at once.
   @whole_max 40
-  # Edges per vertex to start with, of each of the two kinds, and how many of
-  # the worst are added per vertex and round.
-  @start 5
-  @add 3
+  # Edges per vertex to start with, and how many of the worst are added per
+  # vertex and pass.
+  @start 12
+  @add 4
 
   @doc """
   `rows` is a list with, for each vertex `i` of `0..n-1`, its edges to later
@@ -52,18 +55,8 @@ defmodule Ainalrami.OptimalMatchings do
     raise_by = top * div(n, 2) + 1
 
     # Doubled, as the matcher keeps them.
-    rows =
-      Enum.map(rows, fn row -> Enum.map(row, fn {j, w} -> {j, 2 * (w + raise_by)} end) end)
-
-    ceiling = top + raise_by
-    some = if n <= @whole_max, do: all_edges(rows), else: first_edges(n, rows)
-
-    state =
-      n
-      |> WeightedMatching.new([], adjacency: both_ways(n, some), max_weight: ceiling)
-      |> run()
-
-    {state, tight} = price(n, rows, some, state, ceiling)
+    full = both_lists(n, rows, &(2 * (&1 + raise_by)))
+    {state, tight} = optimum(n, full, top + raise_by)
 
     if map_size(state.mate) == n do
       tight =
@@ -80,16 +73,97 @@ defmodule Ainalrami.OptimalMatchings do
     end
   end
 
+  # The matcher's state, optimal for the whole graph, and the graph's tight edges.
+  defp optimum(n, full, ceiling) when n <= @whole_max do
+    some =
+      for i <- 0..(n - 1)//1, {j, w2} <- elem(full, i), i < j, into: %{}, do: {{i, j}, w2}
+
+    state =
+      n
+      |> WeightedMatching.new([], adjacency: both_ways(n, some), max_weight: ceiling)
+      |> run()
+
+    price(n, full, some, state, ceiling)
+  end
+
+  defp optimum(n, full, ceiling) do
+    y = first_duals(n, full, ceiling)
+
+    some =
+      for i <- 0..(n - 1)//1, {j, w2} <- cheapest(elem(full, i), elem(y, i), y), into: %{} do
+        {if(i < j, do: {i, j}, else: {j, i}), w2}
+      end
+
+    dual = y |> Tuple.to_list() |> Enum.with_index() |> Map.new(fn {y, v} -> {v, y} end)
+    price(n, full, some, resume(n, some, %{}, cover(some, dual), ceiling), ceiling)
+  end
+
+  # Duals to start from: those of a graph on half of the vertices, and for the
+  # others the least that covers their edges to that half.
+  defp first_duals(n, full, ceiling) do
+    half = div(n, 2)
+    sample = Enum.to_list(0..(half - 1)//2) ++ Enum.to_list(half..(n - 1)//2)
+    number = sample |> Enum.with_index() |> Map.new()
+
+    part =
+      List.to_tuple(
+        for v <- sample do
+          for {u, w2} <- elem(full, v), k = Map.get(number, u), do: {k, w2}
+        end
+      )
+
+    {state, _tight} = optimum(length(sample), part, ceiling)
+    solved = WeightedMatching.vertex_duals(state)
+    known = Map.new(number, fn {v, k} -> {v, Map.fetch!(solved, k)} end)
+
+    List.to_tuple(
+      for v <- 0..(n - 1)//1 do
+        with nil <- Map.get(known, v) do
+          Enum.reduce(elem(full, v), 0, fn {u, w2}, acc ->
+            case known do
+              %{^u => y} when w2 - y > acc -> w2 - y
+              _ -> acc
+            end
+          end)
+        end
+      end
+    )
+  end
+
+  defp cheapest(row, own, y) do
+    row
+    |> Enum.map(fn {j, w2} -> {own + elem(y, j) - w2, j, w2} end)
+    |> Enum.sort()
+    |> Enum.take(@start)
+    |> Enum.map(fn {_cost, j, w2} -> {j, w2} end)
+  end
+
+  # Raised at one end of every edge they do not cover.
+  defp cover(edges, dual) do
+    Enum.reduce(edges, dual, fn {{i, j}, w2}, dual ->
+      short = w2 - :erlang.map_get(i, dual) - :erlang.map_get(j, dual)
+      if short > 0, do: %{dual | i => :erlang.map_get(i, dual) + short}, else: dual
+    end)
+  end
+
   defp run(state), do: state |> WeightedMatching.solve() |> elem(0)
+
+  # The matcher on the edges `some`, from a matching and duals tight on it.
+  defp resume(n, some, mate, dual, ceiling) do
+    n
+    |> WeightedMatching.new([], adjacency: both_ways(n, some), max_weight: ceiling)
+    |> WeightedMatching.install(mate, dual)
+    |> run()
+  end
 
   # One pass over all edges against the duals. Without a breach the state is
   # optimal for the whole graph, and the edges of reduced cost 0 are its tight
   # ones; otherwise the worst are added and the matcher goes on.
-  defp price(n, rows, some, state, ceiling) do
+  defp price(n, full, some, state, ceiling) do
     y = List.to_tuple(for v <- 0..(n - 1)//1, do: Map.fetch!(state.dual, v))
     %{anc: anc} = blossoms(state)
 
-    {breaches, tight} = scan(rows, 0, y, anc, [], [])
+    {breaches, tight} = scan(n - 1, full, y, anc, [], [])
 
     if breaches == [] do
       {state, tight}
@@ -98,13 +172,7 @@ defmodule Ainalrami.OptimalMatchings do
       some = Map.merge(some, new)
       # Flat duals (`vertex_duals/1`): feasible without the blossoms, and
       # raised at one end of each new edge until they cover it.
-      flat = WeightedMatching.vertex_duals(state)
-
-      dual =
-        Enum.reduce(new, flat, fn {{i, j}, w2}, dual ->
-          short = w2 - :erlang.map_get(i, dual) - :erlang.map_get(j, dual)
-          if short > 0, do: %{dual | i => :erlang.map_get(i, dual) + short}, else: dual
-        end)
+      dual = cover(new, WeightedMatching.vertex_duals(state))
 
       mate =
         Map.filter(state.mate, fn {u, v} ->
@@ -113,27 +181,25 @@ defmodule Ainalrami.OptimalMatchings do
           :erlang.map_get(u, dual) + :erlang.map_get(v, dual) == :erlang.map_get(key, some)
         end)
 
-      state =
-        n
-        |> WeightedMatching.new([], adjacency: both_ways(n, some), max_weight: ceiling)
-        |> WeightedMatching.install(mate, dual)
-        |> run()
-
-      price(n, rows, some, state, ceiling)
+      price(n, full, some, resume(n, some, mate, dual, ceiling), ceiling)
     end
   end
 
   defp blossoms(%{parent_of: parents}) when map_size(parents) == 0, do: %{anc: %{}}
   defp blossoms(state), do: WeightedMatching.enclosing_duals(state)
 
-  defp scan([], _i, _y, _anc, breaches, tight), do: {breaches, tight}
+  defp scan(-1, _full, _y, _anc, breaches, tight), do: {breaches, tight}
 
-  defp scan([row | rows], i, y, anc, breaches, tight) do
-    {breaches, tight} = scan_row(row, i, elem(y, i), y, anc, breaches, tight)
-    scan(rows, i + 1, y, anc, breaches, tight)
+  defp scan(i, full, y, anc, breaches, tight) do
+    {breaches, tight} = scan_row(elem(full, i), i, elem(y, i), y, anc, breaches, tight)
+    scan(i - 1, full, y, anc, breaches, tight)
   end
 
   defp scan_row([], _i, _yi, _y, _anc, breaches, tight), do: {breaches, tight}
+
+  # Every edge once, at its lower end.
+  defp scan_row([{j, _} | row], i, yi, y, anc, breaches, tight) when j < i,
+    do: scan_row(row, i, yi, y, anc, breaches, tight)
 
   defp scan_row([{j, w2} | row], i, yi, y, anc, breaches, tight) do
     case yi + elem(y, j) - w2 do
@@ -165,28 +231,12 @@ defmodule Ainalrami.OptimalMatchings do
     |> elem(0)
   end
 
-  defp all_edges(rows) do
-    for {row, i} <- Enum.with_index(rows), {j, w2} <- row, into: %{}, do: {{i, j}, w2}
-  end
-
-  defp first_edges(n, rows) do
-    half = div(n, 2)
-    full = both_lists(n, rows)
-
-    for i <- 0..(n - 1)//1,
-        row = elem(full, i),
-        {j, w2} <-
-          (row |> Enum.sort_by(&(-elem(&1, 1))) |> Enum.take(@start)) ++
-            (row |> Enum.sort_by(&abs(abs(i - elem(&1, 0)) - half)) |> Enum.take(@start)),
-        into: %{},
-        do: {if(i < j, do: {i, j}, else: {j, i}), w2}
-  end
-
-  defp both_lists(n, rows) do
+  defp both_lists(n, rows, weight) do
     rows
     |> Enum.with_index()
     |> Enum.reduce(:erlang.make_tuple(n, []), fn {row, i}, acc ->
-      Enum.reduce(row, acc, fn {j, w2}, acc ->
+      Enum.reduce(row, acc, fn {j, w}, acc ->
+        w2 = weight.(w)
         acc = put_elem(acc, i, [{j, w2} | elem(acc, i)])
         put_elem(acc, j, [{i, w2} | elem(acc, j)])
       end)
