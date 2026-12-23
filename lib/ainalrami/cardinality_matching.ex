@@ -135,6 +135,28 @@ defmodule Ainalrami.CardinalityMatching do
   end
 
   @doc """
+  Every vertex that can be exposed in place of `root`: `match` covers all of the
+  graph `adj` (a tuple or a function, as in `augment_from/4`) but `root` and the
+  vertices in `dead`. Returns `{set, links}`, `root` in the set;
+  `expose/3` gives the matching that leaves one of them out.
+  """
+  def exposed_instead(adj, match, root, dead) do
+    {:none, outer, p} = search(adj, match, root, dead)
+    {outer, p}
+  end
+
+  @doc """
+  `match` with its exposed vertex `root` covered and `v` exposed instead, `v` in
+  the set `exposed_instead/4` answered and `links` what it answered with it.
+  """
+  def expose(match, v, links) do
+    case match do
+      %{^v => mate} -> augment(mate, links, Map.delete(match, v))
+      _ -> match
+    end
+  end
+
+  @doc """
   `{:ok, set}`: the vertices some maximum matching leaves exposed, when a
   maximum matching leaves exactly one vertex exposed; `:no` otherwise.
   """
