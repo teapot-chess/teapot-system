@@ -282,6 +282,13 @@ known.
   results are the same within half a point, a little worse for the same float two
   rounds running (7.5 -> 7.8%). A shorter list, but then not all of FIDE's criteria
   come first any more. Taking C14 to C21 out of plain Dutch does hurt: 7.4 -> 16.5%.
+* **Another choice of who gets the bye**, after FIDE's criteria: whoever has most on
+  their bar, whoever had the hardest opponents, the lowest or the highest number, or
+  a bye that does not count as a downfloat. A third to a half of the byes have only
+  one candidate. Giving it to the highest bar sent 9% of the byes to somebody else
+  with 31 players and changed nothing: the final order +0.01 +- 0.09 (1,800
+  tournaments), 4 or more on the bar 5.4% both ways. The other four gave no gain
+  either.
 * **Counting a high bar extra heavily**, squared or cubed: changes 1 round in 300.
 * **One more round**, for comparison: 0.3 to 0.6 points.
 
