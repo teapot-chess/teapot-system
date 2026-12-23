@@ -2539,7 +2539,7 @@ defmodule Ainalrami.Pairing do
       else: {player, memo}
   end
 
-  # The variant's own rule (`:float_memory`): how often a player has floated
+  # The Teapot system's own rule (`:float_memory`): how often a player has floated
   # down and up in the tournament so far, by the same definition of a float
   # (1.4) as the last two rounds' above.
   defp with_float_counts(player, by_rank, played, ctx, memo) do
@@ -2759,7 +2759,7 @@ defmodule Ainalrami.Pairing do
   end
 
   # The direct bracket has FIDE's colour and float criteria written into it a
-  # second time, so a round with the variant's own two pairs without it.
+  # second time, so a round with the Teapot system's two pairs without it.
   defp round_env(nil), do: env_flags()
   defp round_env(_float_memory), do: Map.put(env_flags(), "AINALRAMI_DIRECT", "off")
 
@@ -8224,7 +8224,7 @@ defmodule Ainalrami.Pairing do
     ]
   end
 
-  # The variant's own two criteria, not FIDE's: FD, the downfloaters are
+  # The Teapot system's two criteria, not FIDE's: FD, the downfloaters are
   # residents who have downfloated least in the tournament so far; FU, the
   # opponents of the MDPs are those who have upfloated least. Phrased like C14
   # and C15: pairing a player at home earns their downfloats, and a pair that

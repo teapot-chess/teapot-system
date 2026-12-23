@@ -1,8 +1,9 @@
-# The float rule
+# The Teapot system
 
-This copy of Ainalrami is FIDE Dutch (C.04.3, 2026) with one rule added. The
-rule is off unless a caller asks for it with `:float_memory`; without it every
-round is paired exactly as Ainalrami 0.62.0 pairs it.
+The Teapot system is FIDE Dutch (C.04.3, 2026) with one rule added: floats count
+for the whole tournament. It is not a FIDE system. The rule is off unless a
+caller asks for it with `:float_memory`; without it every round is paired
+exactly as Ainalrami 0.62.0 pairs it.
 
 ## The rule
 

@@ -30,7 +30,7 @@ defmodule AinalramiLab.Variant do
   # families one round further back, placed after C21.
   @memory3 ~w(C16@3 C17@3 C20@3 C21@3)
   @memory2 ~w(C16 C17 C20 C21)
-  # The own variant's: floats of the whole tournament.
+  # The Teapot system's: floats of the whole tournament.
   @memory_all ~w(FD FU)
 
   defstruct name: "baseline",

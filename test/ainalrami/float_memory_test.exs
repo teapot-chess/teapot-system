@@ -1,6 +1,6 @@
 defmodule Ainalrami.FloatMemoryTest do
   @moduledoc """
-  `:float_memory`, the variant's own rule: floats of the whole tournament
+  `:float_memory`, the Teapot system's own rule: floats of the whole tournament
   count, not only those of the last two rounds. FIDE Dutch without it.
   """
   use ExUnit.Case, async: true
