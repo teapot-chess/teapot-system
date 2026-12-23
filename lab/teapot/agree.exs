@@ -11,19 +11,37 @@ alias AinalramiLab.{Tournament, Variant}
 [from, to, rounds, seconds] = Enum.map(numbers, &String.to_integer/1)
 pairer = Map.fetch!(%{"brute" => :brute, "hybrid" => :hybrid}, pairer)
 
-engine = fn trf, place ->
+# What the engine and the lab are asked for, by turns.
+systems = [
+  {"FIDE Dutch", [], "baseline"},
+  {"colours in the pair", [colour_memory: :pair], "colour_memory=pair"},
+  {"opponents by colours", [colour_memory: :opponents], "colour_memory=opponents"},
+  {"floats", [float_memory: :after_c21], "float_memory_all=after_c21"},
+  {"floats after C17", [float_memory: :after_c17], "float_memory_all=after_c17"},
+  {"floats before C14", [float_memory: :before_c14], "float_memory_all=before_c14"},
+  {"Teapot", [float_memory: :after_c21, colour_memory: :both],
+   "float_memory_all=after_c21+colour_memory=both"},
+  {"Teapot", [float_memory: :after_c21, colour_memory: :both],
+   "float_memory_all=after_c21+colour_memory=both"}
+]
+
+who_meets_whom = fn
+  {pairs, bye} -> {pairs |> Enum.map(fn {a, b} -> {min(a, b), max(a, b)} end) |> Enum.sort(), bye}
+  :none -> :none
+end
+
+engine = fn trf, extra ->
   %{players: players, tournament: t} = Ainalrami.Trf.parse(trf)
 
   opts = [
     expected_rounds: t[:number_of_rounds],
     point_system: t[:point_system],
-    initial_colour: t[:initial_colour],
-    float_memory: place
+    initial_colour: t[:initial_colour]
   ]
 
   try do
     {byes, pairs} =
-      players |> Ainalrami.Pairing.pair_next_round(opts) |> Enum.split_with(&(elem(&1, 1) == nil))
+      players |> Ainalrami.Pairing.pair_next_round(extra ++ opts) |> Enum.split_with(&(elem(&1, 1) == nil))
 
     {Enum.sort(pairs), Enum.find_value(byes, fn {x, _} -> x end)}
   rescue
@@ -38,12 +56,9 @@ results =
   |> Stream.take_while(fn _ -> System.monotonic_time(:millisecond) < stop end)
   |> Task.async_stream(
     fn seed ->
-      place = Enum.at([nil, :before_c14, :after_c17, :after_c21], rem(seed, 4))
-
-      variant =
-        if place, do: Variant.parse("float_memory_all=#{place}"), else: Variant.baseline()
-
-      n = from + rem(div(seed, 4), to - from + 1)
+      {name, extra, variant} = Enum.at(systems, rem(seed, 8))
+      variant = Variant.parse(variant)
+      n = from + rem(div(seed, 8), to - from + 1)
 
       spec = %Tournament{
         players: n,
@@ -61,17 +76,21 @@ results =
             _ -> :none
           end
 
-        {place, lab == engine.(round.trf, place), place != nil and lab != engine.(round.trf, nil)}
+        dutch = engine.(round.trf, [])
+
+        {name, lab == engine.(round.trf, extra), who_meets_whom.(lab) != who_meets_whom.(dutch),
+         lab != dutch}
       end
     end,
     timeout: :infinity
   )
   |> Enum.flat_map(fn {:ok, list} -> list end)
 
-for {place, list} <- Enum.group_by(results, &elem(&1, 0)) do
+for {name, list} <- Enum.group_by(results, &elem(&1, 0)) do
   IO.puts(
-    "#{String.pad_trailing(if(place, do: inspect(place), else: "FIDE Dutch"), 12)} " <>
+    "#{String.pad_trailing(name, 21)} " <>
       "#{length(list)} rounds, #{Enum.count(list, &(not elem(&1, 1)))} differences, " <>
-      "#{Enum.count(list, &elem(&1, 2))} paired otherwise than Dutch"
+      "#{Enum.count(list, &elem(&1, 2))} with other opponents than Dutch, " <>
+      "#{Enum.count(list, &(elem(&1, 3) and not elem(&1, 2)))} with other colours only"
   )
 end

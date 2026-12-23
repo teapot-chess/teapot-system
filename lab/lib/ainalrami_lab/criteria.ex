@@ -42,7 +42,8 @@ defmodule AinalramiLab.Criteria do
     "C20@3" => "2.4.15 (n-3)",
     "C21@3" => "2.4.16 (n-3)",
     "FD" => "own",
-    "FU" => "own"
+    "FU" => "own",
+    "RC" => "own"
   }
 
   @summaries %{
@@ -68,7 +69,8 @@ defmodule AinalramiLab.Criteria do
     "C20@3" => "as C20, three rounds ago",
     "C21@3" => "as C21, three rounds ago",
     "FD" => "downfloats so far of the residents downfloated",
-    "FU" => "upfloats so far of the MDP opponents"
+    "FU" => "upfloats so far of the MDP opponents",
+    "RC" => "refusals so far of the players refused their colour"
   }
 
   def article(name), do: Map.fetch!(@articles, name)
@@ -118,6 +120,12 @@ defmodule AinalramiLab.Criteria do
 
   def value("FU", env),
     do: env.cross |> Enum.map(fn {_, l} -> so_far(env.pos, l, :up) end) |> Enum.sum()
+
+  def value("RC", env) do
+    env.pairs
+    |> Enum.map(fn {x, y} -> Rules.refused_again(env.pos, x, y, env.variant) end)
+    |> Enum.sum()
+  end
 
   @doc "How often `rank` floated `dir` in the rounds before this one."
   def so_far(pos, rank, dir),

@@ -30,6 +30,23 @@ defmodule AinalramiLab.VariantTest do
     assert Variant.baseline?(Variant.parse("float_memory=2"))
   end
 
+  test "the Teapot system's rules add their criteria after FIDE's" do
+    teapot = Variant.parse("float_memory_all=after_c21+colour_memory=both")
+    assert teapot.order == Variant.baseline().order ++ ~w(FD FU RC)
+    assert Variant.parse("colour_memory=pair").order == Variant.baseline().order
+    refute Variant.baseline?(Variant.parse("colour_memory=pair"))
+    assert Variant.describe(teapot) =~ "colour_memory=both"
+  end
+
+  test "a refusal is a game with the other colour than the one due" do
+    refusals = &AinalramiLab.Rules.refusals(&1, Variant.baseline())
+    assert refusals.([]) == 0
+    assert refusals.([:w]) == 0
+    assert refusals.([:w, :b, :w, :b]) == 0
+    assert refusals.([:w, :w, :b, :b]) == 1
+    assert refusals.([:w, :w, :b, :w]) == 2
+  end
+
   test "parameters and readings, combined with +" do
     v =
       Variant.parse(

@@ -14,9 +14,8 @@ alias Teapot.{Field, Luck, Play}
 
 systems = [
   {"FIDE Dutch", []},
-  {"Teapot", [float_memory: :after_c21]},
-  {"  rule after C17", [float_memory: :after_c17]},
-  {"  rule before C14", [float_memory: :before_c14]}
+  {"floats only", [float_memory: :after_c21]},
+  {"Teapot", [float_memory: :after_c21, colour_memory: :both]}
 ]
 
 measure = fn field, history, record, seed ->
@@ -33,6 +32,14 @@ measure = fn field, history, record, seed ->
     for {w, b} <- boards, {p, colour} <- [{w, :w}, {b, :b}], Field.due(p) not in [nil, colour] do
       p.rank
     end
+
+  refusals = Enum.frequencies(refused)
+  refused_share = fn k -> 100 * Enum.count(refusals, fn {_, times} -> times >= k end) / n end
+
+  repeats =
+    Enum.map(players, fn p ->
+      p.colours |> Enum.chunk_every(2, 1, :discard) |> Enum.count(fn [a, b] -> a == b end)
+    end)
 
   # The final table: points, Buchholz cut 1, Buchholz, then a coin. Not the
   # rating, which would help the strong.
@@ -55,6 +62,10 @@ measure = fn field, history, record, seed ->
     score_gaps: per_100.(Enum.count(boards, fn {w, b} -> w.score != b.score end)),
     big_gaps: per_100.(Enum.count(boards, fn {w, b} -> abs(w.score - b.score) > 1 end)),
     refused: per_100.(length(refused)),
+    refused_2: refused_share.(2),
+    refused_3: refused_share.(3),
+    repeats: Enum.sum(repeats) / n,
+    uneven: share.(&(abs(&1.difference) >= 2)),
     order: 100 * Enum.count(right, & &1) / length(right)
   }
 end
@@ -79,20 +90,24 @@ rows =
   |> Enum.reject(fn row -> Enum.any?(Map.values(row), &is_nil/1) end)
 
 columns = [
-  twice: "same way 2x+ %",
-  three: "3x+ %",
-  never: "never %",
-  score_gaps: "across scores",
-  big_gaps: "over 0.5 apart",
-  refused: "colours refused",
-  order: "order right %"
+  twice: "floated 2x+",
+  three: "3x+",
+  never: "never",
+  score_gaps: "across",
+  big_gaps: ">0.5 apart",
+  refused: "refused",
+  refused_2: "refused 2x+",
+  refused_3: "3x+",
+  repeats: "col. twice",
+  uneven: "2+ uneven",
+  order: "order right"
 ]
 
 IO.puts("#{n} players, #{rounds} rounds, #{length(rows)} tournaments")
 
 IO.puts(
   String.duplicate(" ", 20) <>
-    Enum.map_join(columns, "", fn {_, name} -> String.pad_leading(name, 17) end)
+    Enum.map_join(columns, "", fn {_, name} -> String.pad_leading(name, 12) end)
 )
 
 for {name, _} <- systems do
@@ -106,7 +121,7 @@ for {name, _} <- systems do
 
       String.pad_leading(
         :erlang.float_to_binary(Enum.sum(values) / length(rows), decimals: 2) <> star,
-        17
+        12
       )
     end)
 

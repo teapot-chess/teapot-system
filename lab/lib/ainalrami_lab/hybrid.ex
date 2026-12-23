@@ -320,6 +320,14 @@ defmodule AinalramiLab.Hybrid do
            end}
         ]
 
+      "RC" ->
+        [
+          {"RC", half_b * pos.round,
+           fn x, y, bb, _, _ ->
+             if(bb, do: pos.round - Rules.refused_again(pos, x, y, v), else: 0)
+           end}
+        ]
+
       c when c in ["C15", "C17", "C17@3"] ->
         back = back(c)
 

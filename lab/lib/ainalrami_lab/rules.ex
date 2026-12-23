@@ -15,7 +15,8 @@ defmodule AinalramiLab.Rules do
   alias AinalramiVerify.Position
 
   @doc "The position as the variant sees it."
-  def position(%Position{} = pos, %Variant{absolute_cd: 1, streak: 2}), do: pos
+  def position(%Position{} = pos, %Variant{absolute_cd: 1, streak: 2} = v),
+    do: with_refusals(pos, v)
 
   def position(%Position{} = pos, %Variant{} = v) do
     players =
@@ -23,7 +24,37 @@ defmodule AinalramiLab.Rules do
         {rank, %{p | pref: preference(p.cd, p.colours, v)}}
       end)
 
+    with_refusals(%{pos | players: players}, v)
+  end
+
+  defp with_refusals(pos, %Variant{colour_memory: nil}), do: pos
+
+  defp with_refusals(pos, v) do
+    players =
+      Map.new(pos.players, fn {rank, p} ->
+        {rank, Map.put(p, :refused, refusals(p.colours, v))}
+      end)
+
     %{pos | players: players}
+  end
+
+  @doc """
+  The Teapot system: how many of these games, oldest first, were played with
+  the other colour than the one due at the time.
+  """
+  def refusals(colours, v) do
+    {count, _, _} =
+      Enum.reduce(colours, {0, 0, []}, fn got, {count, cd, before} ->
+        count =
+          case preference(cd, before, v) do
+            {due, _} when due != got -> count + 1
+            _ -> count
+          end
+
+        {count, cd + if(got == :w, do: 1, else: -1), before ++ [got]}
+      end)
+
+    count
   end
 
   # 1.7.1-1.7.4, with the thresholds as parameters.
@@ -96,6 +127,10 @@ defmodule AinalramiLab.Rules do
           do: white_if(a, b, ca, "5.2.2"),
           else: white_if(b, a, cb, "5.2.2")
 
+      v.colour_memory in [:pair, :both] and ca != nil and sa < 3 and pa.refused != pb.refused ->
+        {more, less} = if pa.refused > pb.refused, do: {a, b}, else: {b, a}
+        white_if(more, less, ca, "Teapot")
+
       (alt = alternate(pa.colours, pb.colours)) != nil ->
         if alt == :w, do: {b, a, "5.2.3"}, else: {a, b, "5.2.3"}
 
@@ -105,6 +140,20 @@ defmodule AinalramiLab.Rules do
       true ->
         white_if(hi, lo, c525_colour(pos, hi, v.c525), "5.2.5")
     end
+  end
+
+  @doc """
+  The Teapot system's RC for one pair: how often whoever is refused their
+  colour here was refused before; 0 when nobody is.
+  """
+  def refused_again(pos, a, b, %Variant{} = v) do
+    {white, black, _} = colours(pos, a, b, v)
+
+    for {x, got} <- [{white, :w}, {black, :b}],
+        {due, _} <- [pos.players[x].pref],
+        due != got,
+        reduce: 0,
+        do: (sum -> sum + pos.players[x].refused)
   end
 
   @doc "The colour 5.2.5 gives the higher-ranked player `hi` under a reading."
