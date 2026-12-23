@@ -9,7 +9,7 @@ alias Ainalrami.Pairing
 alias Teapot.Play
 
 [n, rounds, count] = Enum.map(System.argv(), &String.to_integer/1)
-rule = [float_memory: :after_c21, colour_memory: :both]
+rule = [float_memory: :after_c21, colour_memory: :both, bad_luck: true]
 
 pairs_of = fn bracket ->
   bracket.pairs |> Enum.map(fn {a, b} -> Enum.sort([a, b]) end) |> Enum.sort()

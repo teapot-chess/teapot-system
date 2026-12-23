@@ -14,8 +14,8 @@ alias Teapot.{Field, Luck, Play}
 
 systems = [
   {"FIDE Dutch", []},
-  {"floats only", [float_memory: :after_c21]},
-  {"Teapot", [float_memory: :after_c21, colour_memory: :both]}
+  {"without the bar", [float_memory: :after_c21, colour_memory: :both]},
+  {"Teapot", [float_memory: :after_c21, colour_memory: :both, bad_luck: true]}
 ]
 
 measure = fn field, history, record, seed ->
@@ -35,6 +35,10 @@ measure = fn field, history, record, seed ->
 
   refusals = Enum.frequencies(refused)
   refused_share = fn k -> 100 * Enum.count(refusals, fn {_, times} -> times >= k end) / n end
+
+  {trf_players, _} = Play.position(field, history)
+  bars = trf_players |> Ainalrami.Pairing.bad_luck() |> Map.values() |> Enum.map(& &1.total)
+  bar_share = fn test -> 100 * Enum.count(bars, test) / n end
 
   repeats =
     Enum.map(players, fn p ->
@@ -64,6 +68,9 @@ measure = fn field, history, record, seed ->
     refused: per_100.(length(refused)),
     refused_2: refused_share.(2),
     refused_3: refused_share.(3),
+    bar_0: bar_share.(&(&1 == 0)),
+    bar_4: bar_share.(&(&1 >= 4)),
+    bar_5: bar_share.(&(&1 >= 5)),
     repeats: Enum.sum(repeats) / n,
     uneven: share.(&(abs(&1.difference) >= 2)),
     order: 100 * Enum.count(right, & &1) / length(right)
@@ -98,6 +105,9 @@ columns = [
   refused: "refused",
   refused_2: "refused 2x+",
   refused_3: "3x+",
+  bar_0: "bar 0",
+  bar_4: "bar 4+",
+  bar_5: "bar 5+",
   repeats: "col. twice",
   uneven: "2+ uneven",
   order: "order right"
