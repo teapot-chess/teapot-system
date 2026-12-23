@@ -347,6 +347,22 @@ defmodule AinalramiLab.Hybrid do
            end}
         ]
 
+      "HV" ->
+        [
+          {"HV", half_b,
+           fn x, y, bb, _, _ -> if(bb, do: 1 - Rules.same_half(pos, x, y), else: 0) end}
+        ]
+
+      "OP" ->
+        most =
+          for(x <- b_list, y <- b_list, x < y, do: abs(Rules.opposition(pos, x, y)))
+          |> Enum.max(fn -> 0 end)
+
+        [
+          {"OP", half_b * 2 * most,
+           fn x, y, bb, _, _ -> if(bb, do: most - Rules.opposition(pos, x, y), else: 0) end}
+        ]
+
       c when c in ["C15", "C17", "C17@3"] ->
         back = back(c)
 

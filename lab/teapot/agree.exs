@@ -14,16 +14,28 @@ pairer = Map.fetch!(%{"brute" => :brute, "hybrid" => :hybrid}, pairer)
 # What the engine and the lab are asked for, by turns.
 systems = [
   {"FIDE Dutch", [], "baseline"},
-  {"colours in the pair", [colour_memory: :pair], "colour_memory=pair"},
-  {"opponents by colours", [colour_memory: :opponents], "colour_memory=opponents"},
   {"floats", [float_memory: :after_c21], "float_memory_all=after_c21"},
-  {"lower gets White", [colour_tie: :lower_white], "c524=lower_white"},
+  {"colours", [colour_memory: :both], "colour_memory=both"},
   {"the bar only", [bad_luck: true], "bad_luck=on"},
-  {"three rules", [float_memory: :after_c21, colour_memory: :both, bad_luck: true],
-   "float_memory_all=after_c21+colour_memory=both+bad_luck=on"},
-  {"Teapot", [float_memory: :after_c21, colour_memory: :both, bad_luck: true, colour_tie: :lower_white],
-   "float_memory_all=after_c21+colour_memory=both+bad_luck=on+c524=lower_white"}
+  {"lower gets White", [colour_tie: :lower_white], "c524=lower_white"},
+  {"opponents", [opposition: true], "opposition=on"},
+  {"Teapot",
+   [float_memory: :after_c21, colour_memory: :both, bad_luck: true, colour_tie: :lower_white, opposition: true],
+   "float_memory_all=after_c21+colour_memory=both+bad_luck=on+c524=lower_white+opposition=on"},
+  {"Teapot",
+   [float_memory: :after_c21, colour_memory: :both, bad_luck: true, colour_tie: :lower_white, opposition: true],
+   "float_memory_all=after_c21+colour_memory=both+bad_luck=on+c524=lower_white+opposition=on"}
 ]
+
+# Two files in three show ratings in no order at all, one player in seven without.
+listed = fn seed, n ->
+  if rem(seed, 3) != 0 do
+    Map.new(1..n, fn rank ->
+      x = :erlang.phash2({seed, :rating, rank}, 1_000_000)
+      {rank, if(rem(x, 7) == 0, do: 0, else: 1000 + rem(x, 1700))}
+    end)
+  end
+end
 
 who_meets_whom = fn
   {pairs, bye} -> {pairs |> Enum.map(fn {a, b} -> {min(a, b), max(a, b)} end) |> Enum.sort(), bye}
@@ -65,7 +77,8 @@ results =
         rounds: min(rounds, n - 2),
         absent: 0.06,
         forfeit: 0.04,
-        late: if(rem(seed, 5) == 0 and n > 6, do: 1, else: 0)
+        late: if(rem(seed, 5) == 0 and n > 6, do: 1, else: 0),
+        listed: listed.(seed, n)
       }
 
       for round <- Tournament.play(spec, pairer, variant, {:agree, seed}).rounds,

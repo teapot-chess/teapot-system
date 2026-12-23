@@ -17,6 +17,9 @@ defmodule AinalramiLab.Tournament do
   The model only has to make scoregroups look like a tournament's; it
   is not a claim about chess.
 
+  `:listed` is the ratings the file shows, `%{rank => rating}` with 0 for none;
+  results never look at them, and only `opposition=on` does when pairing.
+
   Disturbances, each drawn from the same kind of hash:
 
     * `:absent` - per player and round from round 2, a requested bye
@@ -36,6 +39,7 @@ defmodule AinalramiLab.Tournament do
             forfeit: 0.0,
             late: 0,
             ratings: nil,
+            listed: nil,
             initial_colour: :w
 
   @doc """
@@ -86,7 +90,10 @@ defmodule AinalramiLab.Tournament do
 
   @doc "The TRF text of a history (rounds of `rank => {opp, colour, code}`)."
   def write(%__MODULE__{} = spec, hist) do
-    TrfWriter.write(spec.players, hist, spec.rounds, initial_colour: spec.initial_colour)
+    TrfWriter.write(spec.players, hist, spec.rounds,
+      initial_colour: spec.initial_colour,
+      ratings: spec.listed
+    )
   end
 
   defp requested(spec, seed, t) do

@@ -44,7 +44,9 @@ defmodule AinalramiLab.Criteria do
     "FD" => "own",
     "FU" => "own",
     "RC" => "own",
-    "BL" => "own"
+    "BL" => "own",
+    "HV" => "own",
+    "OP" => "own"
   }
 
   @summaries %{
@@ -72,7 +74,9 @@ defmodule AinalramiLab.Criteria do
     "FD" => "downfloats so far of the residents downfloated",
     "FU" => "upfloats so far of the MDP opponents",
     "RC" => "refusals so far of the players refused their colour",
-    "BL" => "bars of the residents downfloated, the MDP opponents and the players refused"
+    "BL" => "bars of the residents downfloated, the MDP opponents and the players refused",
+    "HV" => "pairs inside one half of a score group",
+    "OP" => "opposition so far times the new opponent's rating"
   }
 
   def article(name), do: Map.fetch!(@articles, name)
@@ -137,6 +141,12 @@ defmodule AinalramiLab.Criteria do
       Enum.sum(for {_, lower} <- env.cross, do: bar.(lower)) +
       Enum.sum(for {x, y} <- env.pairs, do: Rules.refused_again(env.pos, x, y, env.variant, :bar))
   end
+
+  def value("HV", env),
+    do: env.pairs |> Enum.map(fn {x, y} -> Rules.same_half(env.pos, x, y) end) |> Enum.sum()
+
+  def value("OP", env),
+    do: env.pairs |> Enum.map(fn {x, y} -> Rules.opposition(env.pos, x, y) end) |> Enum.sum()
 
   @doc "How often `rank` floated `dir` in the rounds before this one."
   def so_far(pos, rank, dir),

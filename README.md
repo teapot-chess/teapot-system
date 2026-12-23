@@ -4,7 +4,7 @@
 > is published under the [Microsoft Reference Source License (Ms-RSL)](LICENSE):
 > you may read it. You may not run, copy, modify or distribute it.
 
-A Swiss pairing system for chess: the FIDE Dutch system, with four rules added.
+A Swiss pairing system for chess: the FIDE Dutch system, with five rules added.
 **It remembers everybody's bad luck for the whole tournament, and shares it out.**
 
 **Floats.** In a Swiss tournament some players have to meet somebody on another
@@ -27,36 +27,40 @@ there is still a choice, the next bad luck goes to the lowest bars.
 Dutch system gives the higher ranked one the colour they are due. High seeds end up
 with more Whites. In the Teapot system the lower ranked player gets White.
 
+**The opponents.** Two players can finish on the same score after very different
+opponents. In the Teapot system the upper half of a score group still meets the
+lower half, but whoever has had strong opponents so far gets a weaker one now.
+
 ## What it changes
 
 Simulated tournaments, the same players and the same luck for both systems,
 FIDE Dutch -> Teapot:
 
-| field | floated the same way twice or more | refused their colour twice or more | 4 or more on the bar | extra Whites, top half over bottom half |
-|---|---|---|---|---|
-| 30 players, 7 rounds | 31.2% -> 25.4% | 14.2% -> 5.0% | 16.0% -> 11.0% | 0.19 -> 0.02 |
-| 60 players, 9 rounds | 23.7% -> 14.9% | 18.1% -> 6.3% | 14.1% -> 9.1% | 0.20 -> 0.08 |
-| 61 players, 9 rounds | 25.6% -> 15.0% | 14.2% -> 5.9% | 10.0% -> 5.6% | 0.17 -> 0.08 |
-| 120 players, 9 rounds | 9.8% -> 4.1% | 12.0% -> 1.4% | 4.3% -> 2.0% | 0.19 -> 0.07 |
+| field | floated the same way twice or more | refused their colour twice or more | 4 or more on the bar | extra Whites, top half over bottom half | pairs of players in the right final order |
+|---|---|---|---|---|---|
+| 30 players, 7 rounds | 31.2% -> 25.6% | 13.7% -> 4.8% | 15.7% -> 11.4% | 0.21 -> 0.02 | 83.0% -> 83.4% |
+| 60 players, 9 rounds | 24.1% -> 14.2% | 17.8% -> 6.0% | 14.0% -> 9.3% | 0.18 -> 0.02 | 84.7% -> 85.2% |
+| 61 players, 9 rounds | 25.3% -> 13.8% | 14.3% -> 5.7% | 9.9% -> 5.8% | 0.18 -> 0.02 | 84.7% -> 85.1% |
+| 120 players, 9 rounds | 10.0% -> 3.9% | 12.0% -> 1.9% | 4.4% -> 2.3% | 0.23 -> 0.02 | 85.1% -> 85.7% |
 
-There is as much bad luck as before; it is shared more evenly. Score differences
-and the final ranking stay the same, as far as the simulations can tell. The new
-criteria come after all of FIDE's, so in a bracket they only choose between
-pairings that FIDE calls equally good. The price: fewer players have no bad luck at
-all, the same colour twice in a row happens up to a tenth more often, and a round
-takes longer to compute. Tournaments of a dozen players gain little.
+There is as much bad luck as before; it is shared more evenly. The new criteria come
+after all of FIDE's, so in a bracket they only choose between pairings that FIDE
+calls equally good. The price: fewer players have no bad luck at all, the same
+colour twice in a row happens up to a tenth more often, a pairing is harder to
+predict by hand, and a round takes longer to compute: seconds from 300 players on.
+Tournaments of a dozen players gain little.
 
-So the Teapot system is fairer in who has to float and who has to give up a
-colour. It is not better at finding the strongest player, and it does not claim to
-be.
+So the Teapot system is fairer in who has to float, who has to give up a colour and
+who gets the strong opponents. The final order is slightly better too, by less than
+what one more round usually gives.
 
 The exact rules, all numbers, the checks and what is not known yet:
 [docs/teapot-system.md](docs/teapot-system.md).
 
 ## Status
 
-An experiment. With all four rules it has been compared with a second
-implementation on 127,997 rounds without a difference, but every tournament so far was simulated. **It is
+An experiment. With all five rules it has been compared with a second
+implementation on 178,902 rounds without a difference, but every tournament so far was simulated. **It is
 not a FIDE system**: a tournament paired with it is not paired by the Dutch
 system.
 
@@ -71,7 +75,8 @@ Ainalrami.Pairing.pair_next_round(players,
   float_memory: :after_c21,
   colour_memory: :both,
   bad_luck: true,
-  colour_tie: :lower_white
+  colour_tie: :lower_white,
+  opposition: true
 )
 
 # everybody's bar, for any tournament
@@ -79,9 +84,9 @@ Ainalrami.Pairing.bad_luck(players)
 ```
 
 * `lib/ainalrami/pairing.ex`: the engine; the rules are `float_memory_rungs/5`,
-  `colour_memory_rung/5`, `bad_luck_rung/5` and two places in `choose_colour/3`
-* `float_memory_test.exs`, `colour_memory_test.exs`, `bad_luck_test.exs` and
-  `lower_white_test.exs` in `test/ainalrami/`: rounds where they matter
+  `colour_memory_rung/5`, `bad_luck_rung/5`, `opposition_rungs/5` and two places in `choose_colour/3`
+* `float_memory_test.exs`, `colour_memory_test.exs`, `bad_luck_test.exs`,
+  `lower_white_test.exs` and `opposition_test.exs` in `test/ainalrami/`: rounds where they matter
 * `lab/`: the same rules written a second time, and in `lab/teapot/` the scripts
   behind the numbers above
 

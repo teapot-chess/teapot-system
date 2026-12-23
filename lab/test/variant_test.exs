@@ -52,6 +52,12 @@ defmodule AinalramiLab.VariantTest do
     assert Variant.describe(v) == "c524=lower_white"
   end
 
+  test "the opposition comes last of all" do
+    v = Variant.parse("opposition=on+bad_luck=on+opposition=on")
+    assert v.order == Variant.baseline().order ++ ~w(BL HV OP)
+    assert Variant.describe(v) =~ "opposition=true"
+  end
+
   test "a refusal is a game with the other colour than the one due" do
     refusals = &AinalramiLab.Rules.refusals(&1, Variant.baseline())
     assert refusals.([]) == 0

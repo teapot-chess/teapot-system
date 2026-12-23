@@ -16,7 +16,7 @@ defmodule AinalramiLab.Rules do
 
   @doc "The position as the variant sees it."
   def position(%Position{} = pos, %Variant{absolute_cd: 1, streak: 2} = v),
-    do: with_refusals(pos, v)
+    do: pos |> with_refusals(v) |> with_opposition(v)
 
   def position(%Position{} = pos, %Variant{} = v) do
     players =
@@ -24,7 +24,51 @@ defmodule AinalramiLab.Rules do
         {rank, %{p | pref: preference(p.cd, p.colours, v)}}
       end)
 
-    with_refusals(%{pos | players: players}, v)
+    %{pos | players: players} |> with_refusals(v) |> with_opposition(v)
+  end
+
+  # The Teapot system's fifth rule. `off`: the rating less the average of all rated
+  # players, 0 without a rating. `faced`: the sum of that over the opponents met
+  # over the board. `upper?`: in the upper half of those in the pool on one score.
+  defp with_opposition(pos, %Variant{opposition: false}), do: pos
+
+  defp with_opposition(pos, _v) do
+    rated = for {_, %{rating: x}} <- pos.players, x != nil and x > 0, do: x
+    count = length(rated)
+    # Rounded to the nearest whole number, a half upwards.
+    average = if count == 0, do: 0, else: div(2 * Enum.sum(rated) + count, 2 * count)
+
+    off = fn rank ->
+      case pos.players[rank].rating do
+        x when is_integer(x) and x > 0 -> x - average
+        _ -> 0
+      end
+    end
+
+    upper? = fn rank ->
+      same = Enum.filter(pos.pool, &(pos.players[&1].score == pos.players[rank].score))
+      2 * (Enum.count(same, &(&1 < rank)) + 1) <= length(same)
+    end
+
+    players =
+      Map.new(pos.players, fn {rank, p} ->
+        faced = p.opponents |> Enum.map(off) |> Enum.sum()
+        {rank, Map.merge(p, %{off: off.(rank), faced: faced, upper?: upper?.(rank)})}
+      end)
+
+    %{pos | players: players}
+  end
+
+  @doc "The Teapot system's HV for one pair: 1 when it stays inside one half of a score group."
+  def same_half(pos, a, b) do
+    {pa, pb} = {pos.players[a], pos.players[b]}
+    if pa.score == pb.score and pa.upper? == pb.upper?, do: 1, else: 0
+  end
+
+  @doc "Its OP for one pair: each player's opposition so far times the other's rating."
+  def opposition(pos, a, b) do
+    {pa, pb} = {pos.players[a], pos.players[b]}
+    pa.faced * pb.off + pb.faced * pa.off
   end
 
   defp with_refusals(pos, %Variant{colour_memory: nil, bad_luck: false}), do: pos

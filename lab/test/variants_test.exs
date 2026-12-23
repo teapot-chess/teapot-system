@@ -93,6 +93,8 @@ defmodule AinalramiLab.VariantsTest do
           "float_memory_all=after_c21+colour_memory=both",
           "float_memory_all=after_c21+colour_memory=both+bad_luck=on",
           "float_memory_all=after_c21+colour_memory=both+bad_luck=on+c524=lower_white",
+          "opposition=on",
+          "float_memory_all=after_c21+colour_memory=both+bad_luck=on+c524=lower_white+opposition=on",
           "move:C14:before:C10",
           "c18=paired",
           "absolute_cd=2",
@@ -121,6 +123,15 @@ defmodule AinalramiLab.VariantsTest do
           {"float_memory_all=after_c21+colour_memory=both+bad_luck=on",
            [float_memory: :after_c21, colour_memory: :both, bad_luck: true]},
           {"c524=lower_white", [colour_tie: :lower_white]},
+          {"opposition=on", [opposition: true]},
+          {"float_memory_all=after_c21+colour_memory=both+bad_luck=on+c524=lower_white+opposition=on",
+           [
+             float_memory: :after_c21,
+             colour_memory: :both,
+             bad_luck: true,
+             colour_tie: :lower_white,
+             opposition: true
+           ]},
           {"float_memory_all=after_c21+colour_memory=both+bad_luck=on+c524=lower_white",
            [
              float_memory: :after_c21,

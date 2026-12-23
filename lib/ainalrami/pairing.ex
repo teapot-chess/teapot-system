@@ -727,6 +727,7 @@ defmodule Ainalrami.Pairing do
       colour_memory: opts[:colour_memory],
       bad_luck: opts[:bad_luck] == true,
       colour_tie: opts[:colour_tie],
+      opposition: opts[:opposition] == true,
       reference?: Ainalrami.Proof.reference?(),
       played: played,
       # After `played`, not before: a `260` group is confined to a range of
@@ -757,6 +758,7 @@ defmodule Ainalrami.Pairing do
       colour_memory: nil,
       bad_luck: false,
       colour_tie: nil,
+      opposition: false,
       reference?: false,
       played: nil,
       forbidden: nil,
@@ -1052,6 +1054,7 @@ defmodule Ainalrami.Pairing do
       |> with_float_history(played, inputs)
       |> with_acceleration(played)
       |> Enum.filter(&active_this_round?(&1, played))
+      |> with_halves(inputs)
       |> Enum.sort_by(&{-&1.points, &1.rank})
       |> with_round_facts(inputs)
 
@@ -1972,6 +1975,7 @@ defmodule Ainalrami.Pairing do
     {active, batch} =
       field
       |> Enum.filter(&active_this_round?(&1, played))
+      |> with_halves(ctx)
       |> batch_round_facts(ctx, batch)
 
     brackets =
@@ -2533,6 +2537,48 @@ defmodule Ainalrami.Pairing do
     players
     |> Enum.map_reduce(%{}, &with_floats(&1, by_rank, played, ctx, &2))
     |> elem(0)
+    |> with_opposition(played, ctx)
+  end
+
+  # The Teapot system's fifth rule (`:opposition`): how far a player's rating is
+  # from the average of the rated players (`lean`), and the sum of that over
+  # everybody they have played (`met`). No rating and no game are both average:
+  # zero.
+  defp with_opposition(players, _played, %{opposition: false}), do: players
+
+  defp with_opposition(players, played, _ctx) do
+    rating = fn p -> max(Map.get(p, :fide_rating) || 0, 0) end
+    rated = players |> Enum.map(rating) |> Enum.reject(&(&1 == 0))
+    average = if rated == [], do: 0, else: round(Enum.sum(rated) / length(rated))
+
+    lean =
+      Map.new(players, fn p ->
+        {p.rank, if(rating.(p) == 0, do: 0, else: rating.(p) - average)}
+      end)
+
+    Enum.map(players, fn player ->
+      met =
+        for game <- Enum.take(player.games, played), played?(game), reduce: 0 do
+          sum -> sum + Map.fetch!(lean, game.opponent_rank)
+        end
+
+      Map.merge(player, %{lean: Map.fetch!(lean, player.rank), met: met})
+    end)
+  end
+
+  # Which half of their score group a player is in, of the players paired this
+  # round: 1 for the higher ranked half, 2 for the rest. `field` is those players,
+  # with the scores they are paired by.
+  defp with_halves(field, %{opposition: false}), do: field
+
+  defp with_halves(field, _ctx) do
+    upper =
+      for {_points, group} <- Enum.group_by(field, & &1.points),
+          player <- group |> Enum.sort_by(& &1.rank) |> Enum.take(div(length(group), 2)),
+          into: MapSet.new(),
+          do: player.rank
+
+    Enum.map(field, &Map.put(&1, :half, if(MapSet.member?(upper, &1.rank), do: 1, else: 2)))
   end
 
   defp with_floats(player, by_rank, played, ctx, memo) do
@@ -2821,15 +2867,16 @@ defmodule Ainalrami.Pairing do
   # without it. `colour_memory: :pair` and `colour_tie` are none: who meets whom
   # stays the same.
   defp round_env(opts) do
-    if opts[:float_memory] || opts[:bad_luck] || opts[:colour_memory] in [:opponents, :both],
-      do: Map.put(env_flags(), "AINALRAMI_DIRECT", "off"),
-      else: env_flags()
+    if opts[:float_memory] || opts[:bad_luck] || opts[:opposition] ||
+         opts[:colour_memory] in [:opponents, :both],
+       do: Map.put(env_flags(), "AINALRAMI_DIRECT", "off"),
+       else: env_flags()
   end
 
   defp teapot?(opts),
     do:
       opts[:float_memory] != nil or opts[:colour_memory] != nil or opts[:bad_luck] == true or
-        opts[:colour_tie] != nil
+        opts[:colour_tie] != nil or opts[:opposition] == true
 
   defp env_flag(ctx, name), do: Map.fetch!(ctx.env, name)
 
@@ -3108,6 +3155,7 @@ defmodule Ainalrami.Pairing do
     # headroom in each band, never changes an ordering.
     {places, place_span} = score_places(field)
     count_span = length(field) + 1
+    opposition = opposition_bound(field, inputs)
 
     # The inputs, and what the field determines once the pre-pass has run
     # (see "The round context" above `round_inputs/5`).
@@ -3124,19 +3172,23 @@ defmodule Ainalrami.Pairing do
           place_span: place_span,
           count_span: count_span,
           reserve: 2 * count_span * count_span * count_span,
-          own: own_spans(inputs, count_span)
+          opposition: opposition,
+          own: own_spans(inputs, count_span) * opposition_spans(inputs, count_span, opposition)
         }
       })
 
     Map.put(ctx, :outside, outside_layout(field, ctx))
   end
 
-  # What the Teapot system's own rungs, all four of them, add to the product of
-  # the spans: `round_ceiling/2` bounds FIDE's.
+  # What the Teapot system's own rungs add to the product of the spans:
+  # `round_ceiling/2` bounds FIDE's.
   defp own_spans(%{float_memory: nil, colour_memory: nil, bad_luck: false}, _s), do: 1
 
   defp own_spans(%{played: played}, s),
     do: Integer.pow(s * (played + 1), 3) * s * bar_span(played)
+
+  defp opposition_spans(%{opposition: false}, _s, _most), do: 1
+  defp opposition_spans(_inputs, s, most), do: s * s * (2 * most + 1)
 
   # Where the rungs that can be non-zero for a pair OUTSIDE the bracket sit
   # in the packed weight - see `outside_edge_weight/6`. Read off the ladder
@@ -3312,6 +3364,9 @@ defmodule Ainalrami.Pairing do
   defp validate_opt!(:colour_tie, v) when v in [nil, :lower_white], do: :ok
   defp validate_opt!(:colour_tie, v), do: bad_opt!(:colour_tie, v)
 
+  defp validate_opt!(:opposition, v) when is_boolean(v) or is_nil(v), do: :ok
+  defp validate_opt!(:opposition, v), do: bad_opt!(:opposition, v)
+
   defp validate_opt!(key, v)
        when key in [
               :expected_rounds,
@@ -3351,6 +3406,9 @@ defmodule Ainalrami.Pairing do
 
   defp opt_expects(:colour_tie),
     do: "who gets their colour when nothing tells two players apart: :lower_white or nil"
+
+  defp opt_expects(:opposition),
+    do: "whether the ratings of the opponents so far count: true, false or nil"
 
   defp opt_expects(:initial_colour), do: ~s(the drawing of lots, "w" or "b", or nil to infer it)
 
@@ -8315,7 +8373,8 @@ defmodule Ainalrami.Pairing do
                   {"C21 upfloat scores r-2", c21, p}
                   | at.(:after_c21) ++
                       colour_memory_rung(a, b, reach, ctx, s) ++
-                      bad_luck_rung(a, b, reach, ctx, s) ++ eligibility_mode_rung(ctx, s)
+                      bad_luck_rung(a, b, reach, ctx, s) ++
+                      opposition_rungs(a, b, reach, ctx, s) ++ eligibility_mode_rung(ctx, s)
                 ]
           ]
     ]
@@ -8393,6 +8452,34 @@ defmodule Ainalrami.Pairing do
       end
 
     [{"BL bad luck so far", value, s * bar_span(ctx.played)}]
+  end
+
+  # The last two. HV: inside a score group the upper half meets the lower half, as
+  # in Article 3.2's S1 and S2. OP: whoever has met strong opponents meets a weak
+  # one now, and the other way round - the sum over the players of (`met` times the
+  # new opponent's `lean`) is as small as possible.
+  defp opposition_rungs(_a, _b, _reach, %{opposition: false}, _s), do: []
+
+  defp opposition_rungs(a, b, reach, %{bands: %{opposition: most}}, s) do
+    {halves, opposition} =
+      if reach == 0 do
+        {bit(a.points != b.points or a.half != b.half), most - a.met * b.lean - b.met * a.lean}
+      else
+        {0, 0}
+      end
+
+    [
+      {"HV upper half against lower", halves, s},
+      {"OP opposition so far", opposition, s * (2 * most + 1)}
+    ]
+  end
+
+  # What OP's sum for one pair cannot exceed, either way.
+  defp opposition_bound(_field, %{opposition: false}), do: 0
+
+  defp opposition_bound(field, _inputs) do
+    largest = fn key -> field |> Enum.map(&abs(Map.fetch!(&1, key))) |> Enum.max(fn -> 0 end) end
+    2 * largest.(:met) * largest.(:lean)
   end
 
   # A bar is at most two a round, and a pair earns at most four of those.

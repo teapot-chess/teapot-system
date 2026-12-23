@@ -20,6 +20,7 @@ defmodule AinalramiLab.Variant do
   | `colour_memory=pair\\|opponents\\|both` | its second: refused colours count in 5.2 (`pair`), as RC at the end of the order (`opponents`), or both |
   | `bad_luck=on` | its third: BL at the end of the order, and the bar in 5.2 after the refusals |
   | `c524=higher\\|lower_white` | its fourth: with nothing else to tell them apart the higher-ranked player gets the colour they are due (the text), or the lower-ranked one gets White |
+  | `opposition=on` | its fifth: HV and OP at the end of the order, upper halves against lower ones and strong opponents so far against weak ones now |
   | `c525=arrival\\|tpn\\|initial` | 5.2.5's number: the arrival numbering (the SPP's 2026-08-27 reading, the baseline), the TPN, or no parity at all (the higher-ranked player always takes the initial colour) |
   | `c18=limbo\\|paired` | [C18]/[C20]: count an MDP left in the Limbo (the baseline reading) or only MDPs paired here |
   | `c13=strong_or_absolute\\|strong_only` | [C13]: which denied preferences count |
@@ -40,6 +41,8 @@ defmodule AinalramiLab.Variant do
   @memory_colours ~w(RC)
   # And all of it together.
   @bar ~w(BL)
+  # Halves, and the ratings of the opponents so far.
+  @opposition ~w(HV OP)
 
   defstruct name: "baseline",
             order: @quality,
@@ -48,6 +51,7 @@ defmodule AinalramiLab.Variant do
             float_memory: 2,
             colour_memory: nil,
             bad_luck: false,
+            opposition: false,
             c524: :higher,
             c525: :arrival,
             c18: :limbo,
@@ -58,7 +62,9 @@ defmodule AinalramiLab.Variant do
   @type t :: %__MODULE__{}
 
   def quality_criteria, do: @quality
-  def all_criteria, do: @quality ++ @memory3 ++ @memory_all ++ @memory_colours ++ @bar
+
+  def all_criteria,
+    do: @quality ++ @memory3 ++ @memory_all ++ @memory_colours ++ @bar ++ @opposition
 
   def baseline, do: %__MODULE__{}
 
@@ -163,6 +169,11 @@ defmodule AinalramiLab.Variant do
     %{v | bad_luck: true, order: (v.order -- @bar) ++ @bar}
   end
 
+  defp param("opposition", value, v) do
+    :on = choice!(value, ~w(on))
+    %{v | opposition: true, order: (v.order -- @opposition) ++ @opposition}
+  end
+
   defp param("c524", value, v), do: %{v | c524: choice!(value, ~w(higher lower_white))}
   defp param("c525", value, v), do: %{v | c525: choice!(value, ~w(arrival tpn initial))}
   defp param("c18", value, v), do: %{v | c18: choice!(value, ~w(limbo paired))}
@@ -219,6 +230,7 @@ defmodule AinalramiLab.Variant do
             :float_memory,
             :colour_memory,
             :bad_luck,
+            :opposition,
             :c524,
             :c525,
             :c18,
