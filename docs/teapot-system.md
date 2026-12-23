@@ -300,6 +300,10 @@ known.
 
 ## When is it done?
 
+**The five rules are frozen since 24 December 2026.** From here on the pairings do
+not change, except to mend a mistake or when real tournaments show something the
+simulations do not.
+
 A proposal for version 1.0. The lines were drawn after the figures were known.
 
 | | done when | today |
@@ -311,6 +315,6 @@ A proposal for version 1.0. The lines were drawn after the figures were known.
 | On paper | the rules in the style of C.04.3, complete enough to program from | no |
 | Real | 20 real tournaments replayed, and one played with it that the arbiter would do again | no |
 
-Until then a rule is only added if it makes something measurably fairer in nearly
-every field and nothing measurably worse. Of the ideas so far five passed; the
-others are above. After 1.0 only mistakes are mended.
+Up to the freeze a rule was only added if it made something measurably fairer in
+nearly every field and nothing measurably worse. Of the ideas so far five passed;
+the others are above.
