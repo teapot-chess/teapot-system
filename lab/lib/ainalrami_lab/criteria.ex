@@ -43,7 +43,8 @@ defmodule AinalramiLab.Criteria do
     "C21@3" => "2.4.16 (n-3)",
     "FD" => "own",
     "FU" => "own",
-    "RC" => "own"
+    "RC" => "own",
+    "BL" => "own"
   }
 
   @summaries %{
@@ -70,7 +71,8 @@ defmodule AinalramiLab.Criteria do
     "C21@3" => "as C21, three rounds ago",
     "FD" => "downfloats so far of the residents downfloated",
     "FU" => "upfloats so far of the MDP opponents",
-    "RC" => "refusals so far of the players refused their colour"
+    "RC" => "refusals so far of the players refused their colour",
+    "BL" => "bars of the residents downfloated, the MDP opponents and the players refused"
   }
 
   def article(name), do: Map.fetch!(@articles, name)
@@ -125,6 +127,15 @@ defmodule AinalramiLab.Criteria do
     env.pairs
     |> Enum.map(fn {x, y} -> Rules.refused_again(env.pos, x, y, env.variant) end)
     |> Enum.sum()
+  end
+
+  def value("BL", env) do
+    residents = MapSet.new(env.b.residents)
+    bar = fn x -> env.pos.players[x].bar end
+
+    Enum.sum(for x <- env.df, MapSet.member?(residents, x), do: bar.(x)) +
+      Enum.sum(for {_, lower} <- env.cross, do: bar.(lower)) +
+      Enum.sum(for {x, y} <- env.pairs, do: Rules.refused_again(env.pos, x, y, env.variant, :bar))
   end
 
   @doc "How often `rank` floated `dir` in the rounds before this one."

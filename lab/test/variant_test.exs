@@ -38,6 +38,12 @@ defmodule AinalramiLab.VariantTest do
     assert Variant.describe(teapot) =~ "colour_memory=both"
   end
 
+  test "the bar comes after the Teapot system's other rules" do
+    all = Variant.parse("bad_luck=on+float_memory_all=after_c21+colour_memory=both+bad_luck=on")
+    assert all.order == Variant.baseline().order ++ ~w(FD FU RC BL)
+    assert Variant.describe(all) =~ "bad_luck=true"
+  end
+
   test "a refusal is a game with the other colour than the one due" do
     refusals = &AinalramiLab.Rules.refusals(&1, Variant.baseline())
     assert refusals.([]) == 0

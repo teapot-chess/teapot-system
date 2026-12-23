@@ -27,15 +27,27 @@ defmodule AinalramiLab.Rules do
     with_refusals(%{pos | players: players}, v)
   end
 
-  defp with_refusals(pos, %Variant{colour_memory: nil}), do: pos
+  defp with_refusals(pos, %Variant{colour_memory: nil, bad_luck: false}), do: pos
 
   defp with_refusals(pos, v) do
     players =
       Map.new(pos.players, fn {rank, p} ->
-        {rank, Map.put(p, :refused, refusals(p.colours, v))}
+        refused = refusals(p.colours, v)
+        {rank, Map.merge(p, %{refused: refused, bar: refused + floats_played(pos, p)})}
       end)
 
     %{pos | players: players}
+  end
+
+  @doc "The Teapot system's bar: refusals, and floats in games that were played."
+  def bar(pos, rank) do
+    p = pos.players[rank]
+    refusals(p.colours, Variant.baseline()) + floats_played(pos, p)
+  end
+
+  defp floats_played(pos, p) do
+    games = pos.trf.players[p.rank].games
+    Enum.count(p.float, fn {round, _way} -> AinalramiVerify.Trf.played?(games[round].code) end)
   end
 
   @doc """
@@ -131,6 +143,10 @@ defmodule AinalramiLab.Rules do
         {more, less} = if pa.refused > pb.refused, do: {a, b}, else: {b, a}
         white_if(more, less, ca, "Teapot")
 
+      v.bad_luck and ca != nil and sa < 3 and pa.bar != pb.bar ->
+        {more, less} = if pa.bar > pb.bar, do: {a, b}, else: {b, a}
+        white_if(more, less, ca, "Teapot")
+
       (alt = alternate(pa.colours, pb.colours)) != nil ->
         if alt == :w, do: {b, a, "5.2.3"}, else: {a, b, "5.2.3"}
 
@@ -143,17 +159,18 @@ defmodule AinalramiLab.Rules do
   end
 
   @doc """
-  The Teapot system's RC for one pair: how often whoever is refused their
-  colour here was refused before; 0 when nobody is.
+  The Teapot system's RC for one pair, and with `:bar` its BL: how often whoever
+  is refused their colour here was refused before, or what is on their bar; 0
+  when nobody is.
   """
-  def refused_again(pos, a, b, %Variant{} = v) do
+  def refused_again(pos, a, b, %Variant{} = v, what \\ :refused) do
     {white, black, _} = colours(pos, a, b, v)
 
     for {x, got} <- [{white, :w}, {black, :b}],
         {due, _} <- [pos.players[x].pref],
         due != got,
         reduce: 0,
-        do: (sum -> sum + pos.players[x].refused)
+        do: (sum -> sum + Map.fetch!(pos.players[x], what))
   end
 
   @doc "The colour 5.2.5 gives the higher-ranked player `hi` under a reading."

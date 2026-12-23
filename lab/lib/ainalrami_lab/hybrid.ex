@@ -328,6 +328,25 @@ defmodule AinalramiLab.Hybrid do
            end}
         ]
 
+      "BL" ->
+        most = 2 * pos.round
+        home = fn x -> if MapSet.member?(residents, x), do: p[x].bar, else: 0 end
+
+        [
+          {"BL", half_b * 4 * most,
+           fn x, y, bb, _, _ ->
+             up =
+               case cross.(x, y) do
+                 {_, lower} -> p[lower].bar
+                 nil -> 0
+               end
+
+             if bb,
+               do: home.(x) + home.(y) + 2 * most - up - Rules.refused_again(pos, x, y, v, :bar),
+               else: 0
+           end}
+        ]
+
       c when c in ["C15", "C17", "C17@3"] ->
         back = back(c)
 

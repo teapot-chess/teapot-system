@@ -234,8 +234,7 @@ defmodule Ainalrami.Pairing do
 
     # The shared work keeps two rounds of floats and no more, so with the whole
     # tournament's floats or refused colours every variant is paired on its own.
-    if Ainalrami.ByePreference.active?(opts) or opts[:float_memory] != nil or
-         opts[:colour_memory] != nil do
+    if Ainalrami.ByePreference.active?(opts) or teapot?(opts) do
       Enum.map(variants, &pair_variant_alone(merge_variant(players, &1), opts))
     else
       # The shared work travels with the fold, one variant to the next, and
@@ -723,9 +722,10 @@ defmodule Ainalrami.Pairing do
       expected_rounds: opts[:expected_rounds],
       initial_colour: initial_colour,
       point_system: opts[:point_system] || Ainalrami.Trf.default_point_system(),
-      env: round_env(opts[:float_memory], opts[:colour_memory]),
+      env: round_env(opts),
       float_memory: opts[:float_memory],
       colour_memory: opts[:colour_memory],
+      bad_luck: opts[:bad_luck] == true,
       reference?: Ainalrami.Proof.reference?(),
       played: played,
       # After `played`, not before: a `260` group is confined to a range of
@@ -754,6 +754,7 @@ defmodule Ainalrami.Pairing do
       env: env_flags(),
       float_memory: nil,
       colour_memory: nil,
+      bad_luck: false,
       reference?: false,
       played: nil,
       forbidden: nil,
@@ -2542,9 +2543,42 @@ defmodule Ainalrami.Pairing do
         do: Map.put(player, :refused, refused_so_far(player, played)),
         else: player
 
-    if ctx.float_memory,
-      do: with_float_counts(player, by_rank, played, ctx, memo),
-      else: {player, memo}
+    {player, memo} =
+      if ctx.float_memory,
+        do: with_float_counts(player, by_rank, played, ctx, memo),
+        else: {player, memo}
+
+    if ctx.bad_luck do
+      {luck, memo} = luck_so_far(player, by_rank, played, ctx, memo)
+      {Map.put(player, :bar, luck.total), memo}
+    else
+      {player, memo}
+    end
+  end
+
+  # The Teapot system's bar (`:bad_luck`, `bad_luck/2`): one for every game so far
+  # against somebody on another score, one for every game with the other colour
+  # than the one due. Games only: a bye is a downfloat to FIDE (1.4), but one
+  # somebody asked for is not bad luck, and one they were given is a point.
+  defp luck_so_far(player, by_rank, played, ctx, memo) do
+    {floats, memo} =
+      player.games
+      |> Enum.take(played)
+      |> Enum.with_index()
+      |> Enum.filter(fn {game, _} -> played?(game) end)
+      |> Enum.reduce({%{down: 0, up: 0, none: 0}, memo}, fn {_, i}, {floats, memo} ->
+        {way, memo} = float_direction(player, played - i, by_rank, played, ctx, memo)
+        {Map.update!(floats, way, &(&1 + 1)), memo}
+      end)
+
+    refused = refused_so_far(player, played)
+
+    {%{
+       floated_down: floats.down,
+       floated_up: floats.up,
+       refused: refused,
+       total: floats.down + floats.up + refused
+     }, memo}
   end
 
   # The Teapot system's own rule (`:float_memory`): how often a player has floated
@@ -2783,8 +2817,14 @@ defmodule Ainalrami.Pairing do
   # The direct bracket has FIDE's colour and float criteria written into it a
   # second time, so a round with a criterion of the Teapot system's pairs
   # without it. `colour_memory: :pair` is none: who meets whom stays the same.
-  defp round_env(nil, colour_memory) when colour_memory in [nil, :pair], do: env_flags()
-  defp round_env(_floats, _colours), do: Map.put(env_flags(), "AINALRAMI_DIRECT", "off")
+  defp round_env(opts) do
+    if opts[:float_memory] || opts[:bad_luck] || opts[:colour_memory] in [:opponents, :both],
+      do: Map.put(env_flags(), "AINALRAMI_DIRECT", "off"),
+      else: env_flags()
+  end
+
+  defp teapot?(opts),
+    do: opts[:float_memory] != nil or opts[:colour_memory] != nil or opts[:bad_luck] == true
 
   defp env_flag(ctx, name), do: Map.fetch!(ctx.env, name)
 
@@ -3078,12 +3118,20 @@ defmodule Ainalrami.Pairing do
           places: places,
           place_span: place_span,
           count_span: count_span,
-          reserve: 2 * count_span * count_span * count_span
+          reserve: 2 * count_span * count_span * count_span,
+          own: own_spans(inputs, count_span)
         }
       })
 
     Map.put(ctx, :outside, outside_layout(field, ctx))
   end
+
+  # What the Teapot system's own rungs, all four of them, add to the product of
+  # the spans: `round_ceiling/2` bounds FIDE's.
+  defp own_spans(%{float_memory: nil, colour_memory: nil, bad_luck: false}, _s), do: 1
+
+  defp own_spans(%{played: played}, s),
+    do: Integer.pow(s * (played + 1), 3) * s * bar_span(played)
 
   # Where the rungs that can be non-zero for a pair OUTSIDE the bracket sit
   # in the packed weight - see `outside_edge_weight/6`. Read off the ladder
@@ -3253,6 +3301,9 @@ defmodule Ainalrami.Pairing do
   defp validate_opt!(:colour_memory, v) when v in [nil, :pair, :opponents, :both], do: :ok
   defp validate_opt!(:colour_memory, v), do: bad_opt!(:colour_memory, v)
 
+  defp validate_opt!(:bad_luck, v) when is_boolean(v) or is_nil(v), do: :ok
+  defp validate_opt!(:bad_luck, v), do: bad_opt!(:bad_luck, v)
+
   defp validate_opt!(key, v)
        when key in [
               :expected_rounds,
@@ -3287,6 +3338,8 @@ defmodule Ainalrami.Pairing do
 
   defp opt_expects(:colour_memory),
     do: "where the whole tournament's refused colours count: :pair, :opponents, :both or nil"
+
+  defp opt_expects(:bad_luck), do: "whether the bar of bad luck counts: true, false or nil"
 
   defp opt_expects(:initial_colour), do: ~s(the drawing of lots, "w" or "b", or nil to infer it)
 
@@ -6830,7 +6883,9 @@ defmodule Ainalrami.Pairing do
           # is too.
           s = st.bands.count_span
           ps = st.bands.place_span
-          span_product = Integer.pow(s, 12) * Integer.pow(ps, 6) * Integer.pow(s, 4) * 64
+
+          span_product =
+            Integer.pow(s, 12) * Integer.pow(ps, 6) * Integer.pow(s, 4) * 64 * st.bands.own
 
           ceiling =
             2 * span_product * st.bands.reserve * st.transposition.scale * s *
@@ -7477,7 +7532,7 @@ defmodule Ainalrami.Pairing do
     n = field_size
     s = st.bands.count_span
     ps = st.bands.place_span
-    span_product = Integer.pow(s, 12) * Integer.pow(ps, 6) * Integer.pow(s, 4) * 64
+    span_product = Integer.pow(s, 12) * Integer.pow(ps, 6) * Integer.pow(s, 4) * 64 * st.bands.own
 
     round_scale =
       if st.transposition.scale == 1, do: 1, else: Integer.pow(n + 2, div(n, 2) + 1)
@@ -8248,7 +8303,8 @@ defmodule Ainalrami.Pairing do
                   {"C20 downfloat scores r-2", c20, p},
                   {"C21 upfloat scores r-2", c21, p}
                   | at.(:after_c21) ++
-                      colour_memory_rung(a, b, reach, ctx, s) ++ eligibility_mode_rung(ctx, s)
+                      colour_memory_rung(a, b, reach, ctx, s) ++
+                      bad_luck_rung(a, b, reach, ctx, s) ++ eligibility_mode_rung(ctx, s)
                 ]
           ]
     ]
@@ -8283,21 +8339,53 @@ defmodule Ainalrami.Pairing do
   # pair refuses nobody.
   defp colour_memory_rung(a, b, reach, %{colour_memory: on} = ctx, s)
        when on in [:opponents, :both] do
-    value = if reach == 0, do: ctx.played - refused_before(ctx, a, b), else: 0
+    value =
+      if reach == 0 do
+        ctx.played - if(p = refused_now(ctx, a, b), do: p.refused, else: 0)
+      else
+        0
+      end
+
     [{"RC refused colours so far", value, s * (ctx.played + 1)}]
   end
 
   defp colour_memory_rung(_a, _b, _reach, _ctx, _s), do: []
 
-  defp refused_before(ctx, a, b) do
+  # Whichever of the pair does not get the colour they are due, or nil.
+  defp refused_now(ctx, a, b) do
     due = a.colour_stats.preference
 
     cond do
-      is_nil(due) or due != b.colour_stats.preference -> 0
-      choose_colour(ctx, a, b) == due -> b.refused
-      true -> a.refused
+      is_nil(due) or due != b.colour_stats.preference -> nil
+      choose_colour(ctx, a, b) == due -> b
+      true -> a
     end
   end
+
+  # The fourth, BL: of everybody who is downfloated, upfloated or refused in this
+  # bracket, the sum of their bars. Somebody hit twice counts twice. Phrased like
+  # FD, FU and RC, so that higher is better.
+  defp bad_luck_rung(_a, _b, _reach, %{bad_luck: false}, _s), do: []
+
+  defp bad_luck_rung(a, b, reach, ctx, s) do
+    most = 2 * ctx.played
+
+    value =
+      if reach == 0 do
+        crossing? = a.points > b.points
+        home = if crossing?, do: 0, else: a.bar
+        up = if crossing?, do: b.bar, else: 0
+        refused = if p = refused_now(ctx, a, b), do: p.bar, else: 0
+        b.bar + home + (most - up) + (most - refused)
+      else
+        0
+      end
+
+    [{"BL bad luck so far", value, s * bar_span(ctx.played)}]
+  end
+
+  # A bar is at most two a round, and a pair earns at most four of those.
+  defp bar_span(played), do: 8 * played + 1
 
   # C10-C21 for a pair inside the bracket, in ladder order.
   defp quality_values(a, b, bands) do
@@ -10377,6 +10465,32 @@ defmodule Ainalrami.Pairing do
     end)
   end
 
+  @doc """
+  Everybody's bad luck so far, keyed by rank: `%{floated_down: n, floated_up: n,
+  refused: n, total: n}`.
+
+  A game against somebody on another score is a float, down or up; a game with the
+  other colour than the one the player was due is a refusal. Only games that were
+  played count, so a bye puts nothing on the bar.
+
+  Not a FIDE figure. It can be read off any tournament, whatever system paired it;
+  the Teapot system pairs by it when asked to (`bad_luck: true`).
+  """
+  def bad_luck(players, opts \\ []) do
+    validate_input!(players, opts)
+    played = rounds_played(players)
+    ctx = %{bare_inputs(opts[:point_system]) | played: played}
+    by_rank = Map.new(players, &{&1.rank, &1})
+
+    players
+    |> Enum.map_reduce(%{}, fn player, memo ->
+      {luck, memo} = luck_so_far(player, by_rank, played, ctx, memo)
+      {{player.rank, luck}, memo}
+    end)
+    |> elem(0)
+    |> Map.new()
+  end
+
   @doc false
   # For each player C.2 rules out of the bye, the reason and the round of the
   # game that does it (1-based, the earliest), as `%{rank => {reason,
@@ -10505,8 +10619,9 @@ defmodule Ainalrami.Pairing do
   # printed as White; the comparison harness is colour-blind, so nothing
   # here moves the match rate. It's correctness, not score.
   #
-  # `colour_memory` (the Teapot system's, not FIDE's) stands before 5.2.3: of two
-  # equally strong claims, the player refused more often so far is granted. Two
+  # `claim/2` (the Teapot system's, not FIDE's) stands before 5.2.3: of two
+  # equally strong claims, the player refused more often so far is granted, and
+  # after that the one with more on their bar. Two
   # ABSOLUTE claims stay with FIDE's order. They meet only as topscorers in the
   # last round, and there 5.2.3 is what keeps a player from a third game running
   # with the same colour, which C11 has already counted on.
@@ -10530,9 +10645,8 @@ defmodule Ainalrami.Pairing do
       o.strong? and not p.strong? ->
         invert(o.preference)
 
-      ctx.colour_memory in [:pair, :both] and not p.absolute? and
-          player.refused != opponent.refused ->
-        if player.refused > opponent.refused, do: p.preference, else: invert(o.preference)
+      not p.absolute? and claim(ctx, player) != claim(ctx, opponent) ->
+        if claim(ctx, player) > claim(ctx, opponent), do: p.preference, else: invert(o.preference)
 
       true ->
         case first_colour_difference(player, opponent) do
@@ -10572,6 +10686,11 @@ defmodule Ainalrami.Pairing do
               else: invert(o.preference)
         end
     end
+  end
+
+  defp claim(ctx, player) do
+    {if(ctx.colour_memory in [:pair, :both], do: player.refused, else: 0),
+     if(ctx.bad_luck, do: player.bar, else: 0)}
   end
 
   # The colours the two players had in the most recent round where they
