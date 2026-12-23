@@ -232,7 +232,9 @@ defmodule Ainalrami.Pairing do
     by_rank = Map.new(players, &{&1.rank, &1})
     Enum.each(variants, &validate_variant!(&1, by_rank))
 
-    if Ainalrami.ByePreference.active?(opts) do
+    # The shared work keeps two rounds of floats and no more, so with the whole
+    # tournament's every variant is paired on its own.
+    if Ainalrami.ByePreference.active?(opts) or opts[:float_memory] != nil do
       Enum.map(variants, &pair_variant_alone(merge_variant(players, &1), opts))
     else
       # The shared work travels with the fold, one variant to the next, and
@@ -720,7 +722,8 @@ defmodule Ainalrami.Pairing do
       expected_rounds: opts[:expected_rounds],
       initial_colour: initial_colour,
       point_system: opts[:point_system] || Ainalrami.Trf.default_point_system(),
-      env: env_flags(),
+      env: round_env(opts[:float_memory]),
+      float_memory: opts[:float_memory],
       reference?: Ainalrami.Proof.reference?(),
       played: played,
       # After `played`, not before: a `260` group is confined to a range of
@@ -747,6 +750,7 @@ defmodule Ainalrami.Pairing do
       initial_colour: "w",
       point_system: point_system || Ainalrami.Trf.default_point_system(),
       env: env_flags(),
+      float_memory: nil,
       reference?: false,
       played: nil,
       forbidden: nil,
@@ -2528,7 +2532,24 @@ defmodule Ainalrami.Pairing do
   defp with_floats(player, by_rank, played, ctx, memo) do
     {one, memo} = float_direction(player, 1, by_rank, played, ctx, memo)
     {two, memo} = float_direction(player, 2, by_rank, played, ctx, memo)
-    {Map.put(player, :floats, %{1 => one, 2 => two}), memo}
+    player = Map.put(player, :floats, %{1 => one, 2 => two})
+
+    if ctx.float_memory,
+      do: with_float_counts(player, by_rank, played, ctx, memo),
+      else: {player, memo}
+  end
+
+  # The variant's own rule (`:float_memory`): how often a player has floated
+  # down and up in the tournament so far, by the same definition of a float
+  # (1.4) as the last two rounds' above.
+  defp with_float_counts(player, by_rank, played, ctx, memo) do
+    {counts, memo} =
+      Enum.reduce(1..played//1, {%{down: 0, up: 0, none: 0}, memo}, fn back, {counts, memo} ->
+        {way, memo} = float_direction(player, back, by_rank, played, ctx, memo)
+        {Map.update!(counts, way, &(&1 + 1)), memo}
+      end)
+
+    {Map.put(player, :float_counts, counts), memo}
   end
 
   # Which way a player was floated `rounds_back` rounds ago (C.04.3 A.4). A
@@ -2736,6 +2757,11 @@ defmodule Ainalrami.Pairing do
       {name, Ainalrami.Proof.reference_flag(name) || System.get_env(name)}
     end)
   end
+
+  # The direct bracket has FIDE's colour and float criteria written into it a
+  # second time, so a round with the variant's own two pairs without it.
+  defp round_env(nil), do: env_flags()
+  defp round_env(_float_memory), do: Map.put(env_flags(), "AINALRAMI_DIRECT", "off")
 
   defp env_flag(ctx, name), do: Map.fetch!(ctx.env, name)
 
@@ -3196,6 +3222,11 @@ defmodule Ainalrami.Pairing do
   # including "false".
   defp validate_opt!(:bye_passed_over, v) when is_boolean(v) or is_nil(v), do: :ok
 
+  defp validate_opt!(:float_memory, v) when v in [nil, :before_c14, :after_c17, :after_c21],
+    do: :ok
+
+  defp validate_opt!(:float_memory, v), do: bad_opt!(:float_memory, v)
+
   defp validate_opt!(key, v)
        when key in [
               :expected_rounds,
@@ -3224,6 +3255,10 @@ defmodule Ainalrami.Pairing do
   end
 
   defp opt_expects(:expected_rounds), do: "the tournament's round count (an integer) or nil"
+
+  defp opt_expects(:float_memory),
+    do: "where the whole tournament's floats count: :before_c14, :after_c17, :after_c21 or nil"
+
   defp opt_expects(:initial_colour), do: ~s(the drawing of lots, "w" or "b", or nil to infer it)
 
   defp opt_expects(:point_system),
@@ -8157,6 +8192,9 @@ defmodule Ainalrami.Pairing do
     {c10, c11, c12, c13, c14, c15, c16, c17, c18, c19, c20, c21} =
       if reach == 0, do: quality_values(a, b, bands), else: {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 
+    memory = float_memory_rungs(a, b, reach, ctx, s)
+    at = fn place -> if ctx.float_memory == place, do: memory, else: [] end
+
     [
       completion_rung(a, b, ctx, s),
       {"C6 pairs in bracket", c6, s},
@@ -8167,17 +8205,46 @@ defmodule Ainalrami.Pairing do
       {"C10 topscorer colour diff", c10, s},
       {"C11 topscorer same colour x3", c11, s},
       {"C12 colour preference", c12, s},
-      {"C13 strong colour preference", c13, s},
-      {"C14 downfloat repeat r-1", c14, 2 * s},
-      {"C15 upfloat repeat r-1", c15, s},
-      {"C16 downfloat repeat r-2", c16, 2 * s},
-      {"C17 upfloat repeat r-2", c17, s},
-      {"C18 downfloat scores r-1", c18, p},
-      {"C19 upfloat scores r-1", c19, p},
-      {"C20 downfloat scores r-2", c20, p},
-      {"C21 upfloat scores r-2", c21, p}
-      | eligibility_mode_rung(ctx, s)
+      {"C13 strong colour preference", c13, s}
+      | at.(:before_c14) ++
+          [
+            {"C14 downfloat repeat r-1", c14, 2 * s},
+            {"C15 upfloat repeat r-1", c15, s},
+            {"C16 downfloat repeat r-2", c16, 2 * s},
+            {"C17 upfloat repeat r-2", c17, s}
+            | at.(:after_c17) ++
+                [
+                  {"C18 downfloat scores r-1", c18, p},
+                  {"C19 upfloat scores r-1", c19, p},
+                  {"C20 downfloat scores r-2", c20, p},
+                  {"C21 upfloat scores r-2", c21, p}
+                  | at.(:after_c21) ++ eligibility_mode_rung(ctx, s)
+                ]
+          ]
     ]
+  end
+
+  # The variant's own two criteria, not FIDE's: FD, the downfloaters are
+  # residents who have downfloated least in the tournament so far; FU, the
+  # opponents of the MDPs are those who have upfloated least. Phrased like C14
+  # and C15: pairing a player at home earns their downfloats, and a pair that
+  # does not upfloat anybody earns what the worst one could cost.
+  defp float_memory_rungs(_a, _b, _reach, %{float_memory: nil}, _s), do: []
+
+  defp float_memory_rungs(a, b, reach, ctx, s) do
+    span = s * (ctx.played + 1)
+
+    {down, up} =
+      if reach == 0 do
+        crossing? = a.points > b.points
+        home = if crossing?, do: 0, else: a.float_counts.down
+
+        {b.float_counts.down + home, ctx.played - if(crossing?, do: b.float_counts.up, else: 0)}
+      else
+        {0, 0}
+      end
+
+    [{"FD downfloats so far", down, span}, {"FU upfloats so far", up, span}]
   end
 
   # C10-C21 for a pair inside the bracket, in ladder order.

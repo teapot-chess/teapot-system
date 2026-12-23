@@ -42,7 +42,7 @@ defmodule AinalramiLab.Hybrid do
   both use the same pairer.
   """
 
-  alias AinalramiLab.{Rules, Variant}
+  alias AinalramiLab.{Criteria, Rules, Variant}
   alias AinalramiVerify.{Bracket, Engine, Position}
 
   @doc "Pair the position under the variant. Same shape as `AinalramiLab.Brute.pair/2`."
@@ -294,6 +294,30 @@ defmodule AinalramiLab.Hybrid do
         [
           {c, length(b_list),
            fn x, y, bb, _, _ -> if(bb, do: f14.(x, back) + f14.(y, back), else: 0) end}
+        ]
+
+      "FD" ->
+        so_far = fn x ->
+          if MapSet.member?(residents, x), do: Criteria.so_far(pos, x, :down), else: 0
+        end
+
+        [
+          {"FD", length(b_list) * pos.round,
+           fn x, y, bb, _, _ -> if(bb, do: so_far.(x) + so_far.(y), else: 0) end}
+        ]
+
+      "FU" ->
+        [
+          {"FU", half_b * pos.round,
+           fn x, y, bb, _, _ ->
+             up =
+               case cross.(x, y) do
+                 {_, l} -> Criteria.so_far(pos, l, :up)
+                 nil -> 0
+               end
+
+             if(bb, do: pos.round - up, else: 0)
+           end}
         ]
 
       c when c in ["C15", "C17", "C17@3"] ->

@@ -30,6 +30,8 @@ defmodule AinalramiLab.Variant do
   # families one round further back, placed after C21.
   @memory3 ~w(C16@3 C17@3 C20@3 C21@3)
   @memory2 ~w(C16 C17 C20 C21)
+  # The own variant's: floats of the whole tournament.
+  @memory_all ~w(FD FU)
 
   defstruct name: "baseline",
             order: @quality,
@@ -45,7 +47,7 @@ defmodule AinalramiLab.Variant do
   @type t :: %__MODULE__{}
 
   def quality_criteria, do: @quality
-  def all_criteria, do: @quality ++ @memory3
+  def all_criteria, do: @quality ++ @memory3 ++ @memory_all
 
   def baseline, do: %__MODULE__{}
 
@@ -129,6 +131,14 @@ defmodule AinalramiLab.Variant do
       2 -> %{v | float_memory: 2, order: v.order -- @memory3}
       3 -> %{v | float_memory: 3, order: (v.order -- @memory3) ++ @memory3}
     end
+  end
+
+  defp param("float_memory_all", value, v) do
+    anchor =
+      %{"before_c14" => "C14", "after_c17" => "C18", "after_c21" => nil} |> Map.fetch!(value)
+
+    {before, rest} = Enum.split_while(v.order -- @memory_all, &(&1 != anchor))
+    %{v | order: before ++ @memory_all ++ rest}
   end
 
   defp param("c525", value, v), do: %{v | c525: choice!(value, ~w(arrival tpn initial))}
