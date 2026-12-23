@@ -431,6 +431,26 @@ defmodule Ainalrami.WeightedMatching do
   end
 
   @doc """
+  The blossoms around every vertex inside one, with running sums of their duals,
+  for `shared_dual/3`: `%{anc: %{vertex => ...}}`.
+  """
+  def enclosing_duals(state) do
+    %{
+      anc:
+        Map.new(Map.take(state.parent_of, Enum.to_list(0..(state.n - 1)//1)), fn {v, _} ->
+          {v, running_sums(state, enclosing(state, v))}
+        end)
+    }
+  end
+
+  @doc """
+  The duals of the blossoms that hold both `u` and `v`, summed: what an edge's
+  reduced cost has besides its two vertex duals.
+  """
+  def shared_dual(anc, _u, _v) when map_size(anc) == 0, do: 0
+  def shared_dual(anc, u, v), do: shared_z(anc, u, v)
+
+  @doc """
   The partners `v` can have in a maximum-weight matching - every neighbour
   on an edge of reduced cost 0 - and whether it can be left exposed (its
   dual is at `xi`). A superset of the truth (see `dual_context/1`).

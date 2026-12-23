@@ -52,6 +52,7 @@ defmodule Ainalrami.Pairing do
 
   alias Ainalrami.CardinalityMatching
   alias Ainalrami.Log
+  alias Ainalrami.OptimalMatchings
   alias Ainalrami.WeightedMatching
 
   # This engine used to carry a second pairing path - a per-bracket
@@ -722,7 +723,7 @@ defmodule Ainalrami.Pairing do
       expected_rounds: opts[:expected_rounds],
       initial_colour: initial_colour,
       point_system: opts[:point_system] || Ainalrami.Trf.default_point_system(),
-      env: round_env(opts),
+      env: env_flags(),
       float_memory: opts[:float_memory],
       colour_memory: opts[:colour_memory],
       bad_luck: opts[:bad_luck] == true,
@@ -2862,16 +2863,14 @@ defmodule Ainalrami.Pairing do
     end)
   end
 
-  # The direct bracket has FIDE's colour and float criteria written into it a
-  # second time, so a round with a criterion of the Teapot system's pairs
-  # without it. `colour_memory: :pair` and `colour_tie` are none: who meets whom
-  # stays the same.
-  defp round_env(opts) do
-    if opts[:float_memory] || opts[:bad_luck] || opts[:opposition] ||
-         opts[:colour_memory] in [:opponents, :both],
-       do: Map.put(env_flags(), "AINALRAMI_DIRECT", "off"),
-       else: env_flags()
-  end
+  # Whether the ladder has a rung of the Teapot system's own. The direct walk
+  # has FIDE's criteria written into it a second time, so such a round takes the
+  # best matchings instead (`direct_optimum/10`). `colour_memory: :pair` and
+  # `colour_tie` add no rung: who meets whom stays the same.
+  defp own_rungs?(ctx),
+    do:
+      ctx.float_memory != nil or ctx.bad_luck or ctx.opposition or
+        ctx.colour_memory in [:opponents, :both]
 
   defp teapot?(opts),
     do:
@@ -4965,32 +4964,50 @@ defmodule Ainalrami.Pairing do
         arr = List.to_tuple(combined)
         wl = local_graph_length(nsgb)
 
-        if wl <= @direct_small_max do
-          weights = small_weights(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?)
-          {:ok, direct_small(arr, weights, wl, m, sgb, nsgb, wsgb, ctx, pool, :all, stuck?)}
-        else
-          try do
+        cond do
+          wl <= @direct_small_max ->
+            weights = small_weights(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?)
+            {:ok, direct_small(arr, weights, wl, m, sgb, nsgb, wsgb, ctx, pool, :all, stuck?)}
+
+          own_rungs?(ctx) ->
+            {:ok, direct_optimum(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?, stuck?)}
+
+          true ->
             try do
-              budget = plain_budget(ctx, nsgb)
-              direct_walk(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?, false, budget)
+              try do
+                budget = plain_budget(ctx, nsgb)
+                direct_walk(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?, false, budget)
+              catch
+                # The same walk again, pruned (see "The pruned walk" below): it
+                # visits the same choices in the same order less the subtrees
+                # shown to hold no complete answer, so it ends as the plain walk
+                # would have with no budget at all.
+                :throw, {:direct_abort, :budget} ->
+                  cert_count(ctx, :direct_pruned)
+                  budget = @direct_pruned_budget_per_member * nsgb + 2048
+
+                  direct_walk(
+                    arr,
+                    m,
+                    sgb,
+                    nsgb,
+                    wsgb,
+                    ctx,
+                    single_bye?,
+                    pool,
+                    last?,
+                    true,
+                    budget
+                  )
+              end
             catch
-              # The same walk again, pruned (see "The pruned walk" below): it
-              # visits the same choices in the same order less the subtrees
-              # shown to hold no complete answer, so it ends as the plain walk
-              # would have with no budget at all.
-              :throw, {:direct_abort, :budget} ->
-                cert_count(ctx, :direct_pruned)
-                budget = @direct_pruned_budget_per_member * nsgb + 2048
-                direct_walk(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?, true, budget)
+              :throw, {:direct_abort, reason} when wl <= @direct_small_fallback_max ->
+                direct_small_after_walk(reason, arr, wl, m, sgb, nsgb, wsgb, ctx, single_bye?, {
+                  pool,
+                  last?,
+                  stuck?
+                })
             end
-          catch
-            :throw, {:direct_abort, reason} when wl <= @direct_small_fallback_max ->
-              direct_small_after_walk(reason, arr, wl, m, sgb, nsgb, wsgb, ctx, single_bye?, {
-                pool,
-                last?,
-                stuck?
-              })
-          end
         end
       catch
         :throw, {:direct_abort, reason} ->
@@ -5648,26 +5665,34 @@ defmodule Ainalrami.Pairing do
       {_best, optima} ->
         optima = Enum.map(optima, &partner_tuple(&1, wl))
         chosen = small_stages(optima, arr, sgb, nsgb, ctx)
-        partner = for i <- 0..(nsgb - 1)//1, p = elem(chosen, i), p < nsgb, into: %{}, do: {i, p}
-        floater = Enum.find(0..(nsgb - 1)//1, &(not is_map_key(partner, &1)))
-
-        stuck_mdp? =
-          stuck? and floater != nil and floater < sgb and stuck_member?(adj, floater, nsgb)
-
-        if floater != nil and
-             (elem(chosen, floater) != nsgb or
-                (pool != nil and floater not in pool and not stuck_mdp?)),
-           do: throw({:direct_abort, :floater})
-
-        if stuck_mdp?, do: cert_count(ctx, :direct_small_stuck_mdp)
-
-        if map_size(partner) + if(floater, do: 1, else: 0) != nsgb,
-          do: throw({:direct_abort, :shape})
-
-        pairs = Enum.flat_map(partner, fn {i, p} -> if i < p, do: [{i, p}], else: [] end)
+        result = chosen_result(chosen, adj, arr, m, sgb, nsgb, wsgb, ctx, pool, stuck?)
         cert_count(ctx, :direct_small_ok)
-        direct_result(%{arr: arr, nsgb: nsgb, ctx: ctx}, %{pairs: pairs}, m, wsgb)
+        result
     end
+  end
+
+  # The answer from the matching the filters end on, `chosen` (every vertex's
+  # partner, the stand-in at `nsgb`), once its floater is shown to be one the
+  # field below takes.
+  defp chosen_result(chosen, adj, arr, m, sgb, nsgb, wsgb, ctx, pool, stuck?) do
+    partner = for i <- 0..(nsgb - 1)//1, p = elem(chosen, i), p < nsgb, into: %{}, do: {i, p}
+    floater = Enum.find(0..(nsgb - 1)//1, &(not is_map_key(partner, &1)))
+
+    stuck_mdp? =
+      stuck? and floater != nil and floater < sgb and stuck_member?(adj, floater, nsgb)
+
+    if floater != nil and
+         (elem(chosen, floater) != nsgb or
+            (pool != nil and floater not in pool and not stuck_mdp?)),
+       do: throw({:direct_abort, :floater})
+
+    if stuck_mdp?, do: cert_count(ctx, :direct_small_stuck_mdp)
+
+    if map_size(partner) + if(floater, do: 1, else: 0) != nsgb,
+      do: throw({:direct_abort, :shape})
+
+    pairs = Enum.flat_map(partner, fn {i, p} -> if i < p, do: [{i, p}], else: [] end)
+    direct_result(%{arr: arr, nsgb: nsgb, ctx: ctx}, %{pairs: pairs}, m, wsgb)
   end
 
   # The small bracket where the walk gave up on a bracket of 13-16 vertices -
@@ -5970,6 +5995,358 @@ defmodule Ainalrami.Pairing do
           Map.put(acc, {i, nsgb}, if(i in pool, do: ideal, else: short))
         end)
     end
+  end
+
+  ## ---------- the best matchings ----------
+  #
+  # A larger bracket with rungs of the Teapot system's own. The small bracket's
+  # argument holds at any size - the filters are choices among the heaviest
+  # perfect matchings of the bracket's graph - and what makes a list too long
+  # there is mostly pairs that all of them share. `Ainalrami.OptimalMatchings`
+  # solves the graph once, on weights that hold only what can differ here
+  # (`narrow_rows/9`), and returns those shared pairs and, for the rest,
+  # independent groups with every best way to pair each. With the opponents'
+  # ratings in the ladder there is seldom more left than a few pairs that could
+  # swap.
+  #
+  # The filters' decisions can then be made group by group (`best_choice/6`),
+  # since each is one of these, and a choice in one group leaves the others
+  # as they were:
+  #
+  #   * 4.2 and 4.3 go through the MDPs in rank order, and ask of each what some
+  #     matching left can do for that one player;
+  #   * 4.5 keeps the largest sum over the pairs of a value of the pair, so each
+  #     group its own largest;
+  #   * 4.6, 4.7 and 4.8 go through the players in a fixed order and again ask
+  #     of each what some matching left can do. The first two stop once every
+  #     exchange is found (one early, in 4.7: the sum 4.5 fixed names the last).
+  #     Going on instead changes nothing: whoever comes after is then the same
+  #     in every matching left.
+  #
+  # `resolve/2` gives up on a group with too many ways to pair it, and the
+  # filters pair the bracket as before.
+  defp direct_optimum(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?, stuck?) do
+    wl = local_graph_length(nsgb)
+    rows = narrow_rows(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?)
+
+    solved =
+      case OptimalMatchings.solve(wl, rows) do
+        {:ok, solved} -> solved
+        :none -> throw({:direct_abort, :no_perfect})
+      end
+
+    case OptimalMatchings.resolve(solved) do
+      {:ok, forced, groups} ->
+        chosen = best_choice(forced, groups, arr, sgb, nsgb, wl)
+
+        result =
+          chosen_result(chosen, List.to_tuple(rows), arr, m, sgb, nsgb, wsgb, ctx, pool, stuck?)
+
+        cert_count(ctx, :direct_optimum_ok)
+        result
+
+      {:many, _forced, _groups, _left} ->
+        throw({:direct_abort, :many_ties})
+    end
+  end
+
+  # The filters on the groups `OptimalMatchings.resolve/2` returns: every
+  # vertex's partner, as a tuple.
+  defp best_choice(forced, groups, arr, sgb, nsgb, wl) do
+    inside? = fn p -> p >= sgb and p < nsgb end
+
+    # Keep the ways with `pred`, if there are any.
+    some = fn ways, pred ->
+      case Enum.filter(ways, pred) do
+        [] -> ways
+        kept -> kept
+      end
+    end
+
+    least = fn ways, v ->
+      best = ways |> Enum.map(&Map.fetch!(&1, v)) |> Enum.min()
+      Enum.filter(ways, &(Map.fetch!(&1, v) == best))
+    end
+
+    # Filters 4.2-4.3. How many of a score's MDPs are inside must be the same
+    # every way, as `small_stages/5` asks of its list.
+    groups =
+      Enum.map(groups, fn [way | _] = ways ->
+        mdps = for v <- Enum.sort(Map.keys(way)), v < sgb, do: v
+
+        for {_, same_score} <- Enum.group_by(mdps, &elem(arr, &1).points) do
+          count = fn way -> Enum.count(same_score, &inside?.(Map.fetch!(way, &1))) end
+          if Enum.any?(ways, &(count.(&1) != count.(way))), do: throw({:direct_abort, :tied_read})
+        end
+
+        ways =
+          Enum.reduce(mdps, ways, fn v, ways -> some.(ways, &inside?.(Map.fetch!(&1, v))) end)
+
+        mdps
+        |> Enum.filter(&inside?.(Map.fetch!(hd(ways), &1)))
+        |> Enum.reduce(ways, &least.(&2, &1))
+      end)
+
+    # Filter 4.4. The MDPs' partners are settled now, and so is how many pairs
+    # the rest of the residents make among themselves.
+    one = Enum.reduce(groups, forced, &Map.merge(&2, hd(&1)))
+    taken = for v <- 0..(sgb - 1)//1, p = Map.fetch!(one, v), into: %{}, do: {p, true}
+    remainder = Enum.reject(sgb..(nsgb - 1)//1, &is_map_key(taken, &1))
+    index = remainder |> Enum.with_index() |> Map.new()
+    rp = Enum.count(remainder, &(Map.fetch!(one, &1) < &1))
+
+    settled =
+      Enum.reduce(groups, forced, fn ways, settled ->
+        Map.merge(settled, settle_group(ways, index, rp, some, least))
+      end)
+
+    List.to_tuple(for v <- 0..(wl - 1)//1, do: Map.fetch!(settled, v))
+  end
+
+  # Filters 4.5-4.8 on one group.
+  defp settle_group([way], _index, _rp, _some, _least), do: way
+
+  defp settle_group([way | _] = ways, index, rp, some, least) do
+    members = way |> Map.keys() |> Enum.filter(&is_map_key(index, &1)) |> Enum.sort()
+
+    down? = fn way, v ->
+      p = Map.fetch!(way, v)
+      p > v and is_map_key(index, p)
+    end
+
+    value = fn way ->
+      Enum.reduce(members, {0, 0}, fn v, {firsts, places} = acc ->
+        if down?.(way, v) do
+          idx = Map.fetch!(index, v)
+          {firsts + bit(idx < rp), places - idx}
+        else
+          acc
+        end
+      end)
+    end
+
+    top = ways |> Enum.map(value) |> Enum.max()
+    ways = Enum.filter(ways, &(value.(&1) == top))
+    {s1, s2} = Enum.split_with(members, &(Map.fetch!(index, &1) < rp))
+
+    ways =
+      s1
+      |> Enum.reverse()
+      |> Enum.reduce(ways, fn v, ways -> some.(ways, &(not down?.(&1, v))) end)
+
+    ways = Enum.reduce(s2, ways, fn v, ways -> some.(ways, &down?.(&1, v)) end)
+
+    ways =
+      Enum.reduce(members, ways, fn v, ways ->
+        if down?.(hd(ways), v), do: least.(ways, v), else: ways
+      end)
+
+    case ways do
+      [way] -> way
+      _ -> throw({:direct_abort, :tied_read})
+    end
+  end
+
+  # The graph `small_weights/9` builds, as rows for `OptimalMatchings.solve/2`,
+  # on the narrowest weights that put its perfect matchings in the same order.
+  #
+  # All of them have the same number of pairs inside the bracket (`pairs`) and,
+  # in an odd bracket, one edge to the stand-in. So a rung that is the same for
+  # every edge of a kind says nothing here, another may count from its least
+  # value, and its radix need not be larger than what `pairs` edges can add up
+  # to. The field's own weights are wide enough for any bracket of the round;
+  # these are often a tenth as long, and mostly fit the machine's own integers.
+  #
+  # A rung is read off the ladder itself, but not for every edge: apart from HV
+  # and OP, which are worked out per pair, all of them are functions of what
+  # `rung_class/3` lists of either player and of which of the two is placed
+  # higher. So the ladder is asked once for every two classes.
+  defp narrow_rows(arr, _m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?) do
+    pairs = div(nsgb, 2)
+    {classes, first, last} = rung_classes(arr, sgb, nsgb, ctx)
+    count = map_size(first)
+
+    values =
+      for a <- 0..(count - 1)//1,
+          i = Map.fetch!(first, a),
+          b <- 0..(count - 1)//1,
+          j = Map.get(last, b, -1),
+          i < j,
+          x = elem(arr, i),
+          y = elem(arr, j),
+          colour_compatible?(ctx, x, y),
+          into: %{},
+          do: {{a, b}, shared_rungs(x, y, 0, ctx, single_bye?)}
+
+    if values == %{}, do: throw({:direct_abort, :no_perfect})
+
+    stand_in = stand_in_rungs(arr, nsgb, wsgb, ctx, single_bye?, pool, last?)
+    {least, most} = values |> Map.values() |> rung_range()
+
+    {least_s, most_s} =
+      if stand_in == [], do: {least, least}, else: rung_range(Enum.map(stand_in, &elem(&1, 1)))
+
+    spans =
+      Enum.zip_with([least, most, least_s, most_s], fn [lo, hi, lo_s, hi_s] ->
+        pairs * (hi - lo) + (hi_s - lo_s) + 1
+      end)
+
+    fold = fn values, least ->
+      [values, least, spans]
+      |> Enum.zip_reduce(0, fn [value, lo, span], acc -> acc * span + value - lo end)
+    end
+
+    # What is worked out per pair goes below: HV is a bit, OP the opposition
+    # counted from its largest possible value in this bracket.
+    {op_most, op_span} = opposition_width(arr, nsgb, pairs, ctx)
+    low = if ctx.opposition, do: (pairs + 1) * op_span, else: 1
+
+    table =
+      List.to_tuple(
+        for a <- 0..(count - 1)//1 do
+          List.to_tuple(
+            for b <- 0..(count - 1)//1 do
+              case values do
+                %{{^a, ^b} => v} -> fold.(v, least) * low
+                _ -> nil
+              end
+            end
+          )
+        end
+      )
+
+    facts =
+      List.to_tuple(
+        for i <- 0..(nsgb - 1)//1 do
+          p = elem(arr, i)
+
+          if ctx.opposition,
+            do: {p.rank, elem(classes, i), {p.points, p.half}, p.met, p.lean},
+            else: {p.rank, elem(classes, i), nil, 0, 0}
+        end
+      )
+
+    stand_in = Map.new(stand_in, fn {i, v} -> {i, fold.(v, least_s) * low} end)
+
+    rows =
+      for i <- 0..(nsgb - 1)//1 do
+        p = elem(arr, i)
+        {_, class, _, _, _} = own = elem(facts, i)
+        forbidden = if ctx.forbidden, do: Map.get(ctx.forbidden, p.rank)
+        tail = if w = Map.get(stand_in, i), do: [{nsgb, w}], else: []
+        env = {facts, elem(table, class), met_set(p), forbidden, own, op_most, op_span}
+        narrow_row(nsgb - 1, max(i + 1, sgb), env, tail)
+      end
+
+    if rem(nsgb, 2) == 0, do: rows, else: rows ++ [[]]
+  end
+
+  # One player's edges to the members at `j` and before it, down to `from`.
+  defp narrow_row(j, from, _env, acc) when j < from, do: acc
+
+  defp narrow_row(j, from, {facts, table, met, forbidden, own, most, span} = env, acc) do
+    {rank, class, side, met_j, lean_j} = elem(facts, j)
+
+    case elem(table, class) do
+      nil ->
+        narrow_row(j - 1, from, env, acc)
+
+      w ->
+        if is_map_key(met, rank) or forbids?(forbidden, rank) do
+          narrow_row(j - 1, from, env, acc)
+        else
+          {_, _, own_side, met_i, lean_i} = own
+          w = if own_side == side, do: w, else: w + span
+          w = w + most - met_i * lean_j - met_j * lean_i
+          narrow_row(j - 1, from, env, [{j, w} | acc])
+        end
+    end
+  end
+
+  # OP's largest value for a pair of this bracket, and the radix that holds the
+  # sum over all its pairs.
+  defp opposition_width(_arr, _nsgb, _pairs, %{opposition: false}), do: {0, 0}
+
+  defp opposition_width(arr, nsgb, pairs, ctx) do
+    most = opposition_bound(for(i <- 0..(nsgb - 1)//1, do: elem(arr, i)), ctx)
+    {most, pairs * 2 * most + 1}
+  end
+
+  # A pair's rungs less HV and OP, in ladder order.
+  defp shared_rungs(a, b, reach, ctx, single_bye?) do
+    for {label, value, _span} <- edge_rungs(a, b, reach, ctx, ctx.bands, single_bye?),
+        label not in ["HV upper half against lower", "OP opposition so far"],
+        do: value
+  end
+
+  # The stand-in's edges in an odd bracket, as `[{member, rungs}]`, scored as
+  # `small_weights/9` scores them: on the local graph a member's float to the
+  # first partner it has in the next group; on the field graph the same for
+  # everybody the field below takes and one C8 unit less for the others; in the
+  # last bracket nothing at all.
+  defp stand_in_rungs(arr, nsgb, wsgb, ctx, single_bye?, pool, last?) do
+    p = elem(arr, 0)
+
+    c8 = fn value ->
+      for {label, _, _} <- edge_rungs(p, p, 0, ctx, ctx.bands, false),
+          label not in ["HV upper half against lower", "OP opposition so far"],
+          do: if(label == "C8 pairs next bracket", do: value, else: 0)
+    end
+
+    cond do
+      rem(nsgb, 2) == 0 ->
+        []
+
+      last? ->
+        none = c8.(0)
+        for i <- 0..(nsgb - 1)//1, do: {i, none}
+
+      pool != nil ->
+        {taken, other} = {c8.(1), c8.(0)}
+        pool = MapSet.new(pool)
+        for i <- 0..(nsgb - 1)//1, do: {i, if(MapSet.member?(pool, i), do: taken, else: other)}
+
+      true ->
+        for i <- 0..(nsgb - 1)//1,
+            a = elem(arr, i),
+            j =
+              Enum.find(nsgb..(wsgb - 1)//1, fn j ->
+                b = elem(arr, j)
+                legal_pair?(ctx, a, b) and colour_compatible?(ctx, a, b)
+              end),
+            b = elem(arr, j),
+            do: {i, shared_rungs(a, b, 1, ctx, single_bye?)}
+    end
+  end
+
+  # Everything the rungs but HV and OP read of a player, as a number per
+  # member: `{numbers, first, last}`, with the first and the last member that
+  # has each. The last is a resident, or missing: only a resident is the lower
+  # placed of a pair.
+  defp rung_classes(arr, sgb, nsgb, ctx) do
+    {numbers, _, first, last} =
+      Enum.reduce(0..(nsgb - 1)//1, {[], %{}, %{}, %{}}, fn i, {numbers, seen, first, last} ->
+        key = rung_class(elem(arr, i), ctx)
+        number = Map.get(seen, key, map_size(seen))
+        last = if i >= sgb, do: Map.put(last, number, i), else: last
+
+        {[number | numbers], Map.put(seen, key, number), Map.put_new(first, number, i), last}
+      end)
+
+    {numbers |> Enum.reverse() |> List.to_tuple(), first, last}
+  end
+
+  defp rung_class(p, ctx) do
+    {p.points, p.colour_stats, Map.get(p, :floats), Map.get(p, :float_counts),
+     Map.get(p, :refused), Map.get(p, :bar), bye_candidate?(ctx, p, ctx.bye_score),
+     unplayed_rank(p, ctx)}
+  end
+
+  # The least and the largest value of every rung over some edges.
+  defp rung_range([values | rest]) do
+    Enum.reduce(rest, {values, values}, fn values, {least, most} ->
+      {Enum.zip_with(least, values, &min/2), Enum.zip_with(most, values, &max/2)}
+    end)
   end
 
   ## ---------- the graph ----------
