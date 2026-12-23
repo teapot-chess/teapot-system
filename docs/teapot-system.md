@@ -44,6 +44,9 @@ were tied in 428 of the 468. In the other 40 a later bracket came out different
 because other players had floated into it. The bye always went to somebody on the
 same score as Dutch's, and never to anybody for the second time.
 
+The checks can be repeated from the `lab` folder with `teapot/agree.exs` and
+`teapot/same_as_dutch.exs`.
+
 ## What it does
 
 Simulated tournaments, the same ones for both. A player's real strength differs
@@ -61,6 +64,8 @@ FIDE Dutch.
 
 Score differences, refused colours, colour balance, floats two rounds running
 and the final order show no difference larger than chance in any of the six.
+
+`teapot/fairness.exs` in the `lab` folder plays these tournaments.
 
 The three places give the same result within 0.2 points, so the mildest one, after
 C21, is the one to use.

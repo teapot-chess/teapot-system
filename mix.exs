@@ -2,7 +2,7 @@ defmodule Ainalrami.MixProject do
   use Mix.Project
 
   @version "0.62.0"
-  @source_url "https://github.com/teapot-chess/Ainalrami"
+  @source_url "https://github.com/teapot-chess/teapot-system"
 
   def project do
     [
@@ -25,12 +25,14 @@ defmodule Ainalrami.MixProject do
       escript: escript(),
       releases: releases(),
       name: "Ainalrami",
-      description: "A FIDE Dutch-system Swiss pairing engine, written in Elixir.",
+      description:
+        "The Teapot system: FIDE Dutch pairings that remember every float. Built on Ainalrami.",
       source_url: @source_url,
       docs: [
         main: "readme",
         extras: [
           "README.md",
+          "docs/teapot-system.md",
           "docs/architecture.md",
           "docs/validation.md",
           "docs/cli-parity.md",
