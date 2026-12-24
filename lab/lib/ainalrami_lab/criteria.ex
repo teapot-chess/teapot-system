@@ -42,7 +42,11 @@ defmodule AinalramiLab.Criteria do
     "C20@3" => "2.4.15 (n-3)",
     "C21@3" => "2.4.16 (n-3)",
     "FD" => "own",
-    "FU" => "own"
+    "FU" => "own",
+    "RC" => "own",
+    "BL" => "own",
+    "HV" => "own",
+    "OP" => "own"
   }
 
   @summaries %{
@@ -68,7 +72,11 @@ defmodule AinalramiLab.Criteria do
     "C20@3" => "as C20, three rounds ago",
     "C21@3" => "as C21, three rounds ago",
     "FD" => "downfloats so far of the residents downfloated",
-    "FU" => "upfloats so far of the MDP opponents"
+    "FU" => "upfloats so far of the MDP opponents",
+    "RC" => "refusals so far of the players refused their colour",
+    "BL" => "bars of the residents downfloated, the MDP opponents and the players refused",
+    "HV" => "pairs inside one half of a score group",
+    "OP" => "opposition so far times the new opponent's rating"
   }
 
   def article(name), do: Map.fetch!(@articles, name)
@@ -118,6 +126,27 @@ defmodule AinalramiLab.Criteria do
 
   def value("FU", env),
     do: env.cross |> Enum.map(fn {_, l} -> so_far(env.pos, l, :up) end) |> Enum.sum()
+
+  def value("RC", env) do
+    env.pairs
+    |> Enum.map(fn {x, y} -> Rules.refused_again(env.pos, x, y, env.variant) end)
+    |> Enum.sum()
+  end
+
+  def value("BL", env) do
+    residents = MapSet.new(env.b.residents)
+    bar = fn x -> env.pos.players[x].bar end
+
+    Enum.sum(for x <- env.df, MapSet.member?(residents, x), do: bar.(x)) +
+      Enum.sum(for {_, lower} <- env.cross, do: bar.(lower)) +
+      Enum.sum(for {x, y} <- env.pairs, do: Rules.refused_again(env.pos, x, y, env.variant, :bar))
+  end
+
+  def value("HV", env),
+    do: env.pairs |> Enum.map(fn {x, y} -> Rules.same_half(env.pos, x, y) end) |> Enum.sum()
+
+  def value("OP", env),
+    do: env.pairs |> Enum.map(fn {x, y} -> Rules.opposition(env.pos, x, y) end) |> Enum.sum()
 
   @doc "How often `rank` floated `dir` in the rounds before this one."
   def so_far(pos, rank, dir),

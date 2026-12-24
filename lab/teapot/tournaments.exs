@@ -88,13 +88,15 @@ defmodule Teapot.Play do
   def field(n, rounds, spread, miss, seed) do
     ratings = for i <- 1..n, do: 1900 + spread * Teapot.Luck.normal({seed, :rating, i})
 
-    strength =
-      ratings
-      |> Enum.sort(:desc)
-      |> Enum.with_index(1)
-      |> Map.new(fn {r, i} -> {i, r + miss * Teapot.Luck.normal({seed, :miss, i})} end)
+    seeded = ratings |> Enum.sort(:desc) |> Enum.with_index(1)
+    strength = Map.new(seeded, fn {r, i} -> {i, r + miss * Teapot.Luck.normal({seed, :miss, i})} end)
 
-    %{n: n, rounds: rounds, strength: strength}
+    %{
+      n: n,
+      rounds: rounds,
+      strength: strength,
+      ratings: Map.new(seeded, fn {r, i} -> {i, r |> round() |> max(1) |> min(3500)} end)
+    }
   end
 
   # `extra` are options for the engine: [] is FIDE Dutch.
@@ -122,7 +124,9 @@ defmodule Teapot.Play do
   @doc "The position after `history`, as the engine takes it: `{players, options}`."
   def position(field, history) do
     parsed =
-      field.n |> AinalramiVerify.TrfWriter.write(history, field.rounds) |> Ainalrami.Trf.parse()
+      field.n
+      |> AinalramiVerify.TrfWriter.write(history, field.rounds, ratings: field.ratings)
+      |> Ainalrami.Trf.parse()
 
     {parsed.players,
      [expected_rounds: field.rounds, initial_colour: parsed.tournament[:initial_colour]]}

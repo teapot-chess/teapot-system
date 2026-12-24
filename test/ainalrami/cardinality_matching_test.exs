@@ -108,6 +108,108 @@ defmodule Ainalrami.CardinalityMatchingTest do
     end)
   end
 
+  # From any matching to a largest one, each part of the graph searched once.
+  test "covering as many exposed vertices as there can be" do
+    rng = :rand.seed_s(:exsss, {71, 73, 79})
+
+    {_rng, short} =
+      Enum.reduce(1..600, {rng, 0}, fn _, {rng, short} ->
+        {k, rng} = :rand.uniform_s(12, rng)
+        n = k + 3
+        {edges, rng} = random_sparse_edges(n, 3, rng)
+        adj = adjacency(n, edges)
+        {kept, rng} = :rand.uniform_s(4, rng)
+
+        # A few pairs of a matching to begin with, or none.
+        start =
+          for {a, b} <- Enum.take(edges, kept - 1), reduce: %{} do
+            held ->
+              if is_map_key(held, a) or is_map_key(held, b),
+                do: held,
+                else: held |> Map.put(a, b) |> Map.put(b, a)
+          end
+
+        roots = Enum.reject(0..(n - 1), &is_map_key(start, &1))
+        {match, stuck} = CardinalityMatching.cover_more(adj, start, roots)
+
+        assert map_size(match) == map_size(CardinalityMatching.maximum(adj))
+        assert length(stuck) == n - map_size(match)
+        assert Enum.all?(start, fn {v, _} -> is_map_key(match, v) end)
+
+        assert Enum.all?(match, fn {a, b} ->
+                 match[b] == a and {min(a, b), max(a, b)} in edges
+               end)
+
+        # What a search without a path has reached holds the vertex it began at, and
+        # an edge out of it leads only to what it reached by an odd step.
+        for {outer, links} <- stuck do
+          assert Enum.count(outer, &(not is_map_key(match, &1))) == 1
+
+          for v <- outer, u <- elem(adj, v), not MapSet.member?(outer, u) do
+            reached = Enum.any?(stuck, fn {_, links} -> is_map_key(links, u) end)
+            assert is_map_key(links, u) or reached
+          end
+        end
+
+        {rng, short + length(stuck)}
+      end)
+
+    assert short > 300
+  end
+
+  # Who can be left out in place of the one left out now, and the matching that
+  # does it.
+  test "every vertex that can be exposed instead of the root, with its matching" do
+    rng = :rand.seed_s(:exsss, {53, 59, 61})
+
+    {_rng, found} =
+      Enum.reduce(1..400, {rng, 0}, fn _, {rng, found} ->
+        {k, rng} = :rand.uniform_s(4, rng)
+        n = 2 * k + 1
+        {edges, rng} = random_sparse_edges(n, 3, rng)
+        adj = adjacency(n, edges)
+        match = CardinalityMatching.maximum(adj)
+
+        case Enum.reject(0..(n - 1), &is_map_key(match, &1)) do
+          [root] ->
+            {set, links} = CardinalityMatching.exposed_instead(adj, match, root, MapSet.new())
+
+            for v <- 0..(n - 1) do
+              others = Enum.reject(0..(n - 1), &(&1 == v))
+              live = Enum.reject(edges, fn {a, b} -> v in [a, b] end)
+              assert MapSet.member?(set, v) == (nu(others, live) == div(n, 2))
+
+              # Asked for one vertex, the search may stop once it has that one.
+              {some, some_links} =
+                CardinalityMatching.exposed_instead(adj, match, root, MapSet.new(), v)
+
+              assert MapSet.subset?(some, set)
+              assert MapSet.member?(some, v) == MapSet.member?(set, v)
+
+              if MapSet.member?(set, v) do
+                other = CardinalityMatching.expose(match, v, links)
+
+                assert Enum.sort(Map.keys(CardinalityMatching.expose(match, v, some_links))) ==
+                         others
+
+                assert Enum.sort(Map.keys(other)) == others
+
+                assert Enum.all?(other, fn {a, b} ->
+                         other[b] == a and {min(a, b), max(a, b)} in edges
+                       end)
+              end
+            end
+
+            {rng, found + 1}
+
+          _ ->
+            {rng, found}
+        end
+      end)
+
+    assert found > 100
+  end
+
   # Larger graphs than exhaustive search can take, where blossoms nest
   # (the groups `contract/4` merges): the size against the weighted matcher
   # with every weight equal, and the search over a neighbour FUNCTION - the

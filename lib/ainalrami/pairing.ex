@@ -52,6 +52,7 @@ defmodule Ainalrami.Pairing do
 
   alias Ainalrami.CardinalityMatching
   alias Ainalrami.Log
+  alias Ainalrami.OptimalMatchings
   alias Ainalrami.WeightedMatching
 
   # This engine used to carry a second pairing path - a per-bracket
@@ -233,8 +234,8 @@ defmodule Ainalrami.Pairing do
     Enum.each(variants, &validate_variant!(&1, by_rank))
 
     # The shared work keeps two rounds of floats and no more, so with the whole
-    # tournament's every variant is paired on its own.
-    if Ainalrami.ByePreference.active?(opts) or opts[:float_memory] != nil do
+    # tournament's floats or refused colours every variant is paired on its own.
+    if Ainalrami.ByePreference.active?(opts) or teapot?(opts) do
       Enum.map(variants, &pair_variant_alone(merge_variant(players, &1), opts))
     else
       # The shared work travels with the fold, one variant to the next, and
@@ -722,8 +723,12 @@ defmodule Ainalrami.Pairing do
       expected_rounds: opts[:expected_rounds],
       initial_colour: initial_colour,
       point_system: opts[:point_system] || Ainalrami.Trf.default_point_system(),
-      env: round_env(opts[:float_memory]),
+      env: env_flags(),
       float_memory: opts[:float_memory],
+      colour_memory: opts[:colour_memory],
+      bad_luck: opts[:bad_luck] == true,
+      colour_tie: opts[:colour_tie],
+      opposition: opts[:opposition] == true,
       reference?: Ainalrami.Proof.reference?(),
       played: played,
       # After `played`, not before: a `260` group is confined to a range of
@@ -751,6 +756,10 @@ defmodule Ainalrami.Pairing do
       point_system: point_system || Ainalrami.Trf.default_point_system(),
       env: env_flags(),
       float_memory: nil,
+      colour_memory: nil,
+      bad_luck: false,
+      colour_tie: nil,
+      opposition: false,
       reference?: false,
       played: nil,
       forbidden: nil,
@@ -1046,6 +1055,7 @@ defmodule Ainalrami.Pairing do
       |> with_float_history(played, inputs)
       |> with_acceleration(played)
       |> Enum.filter(&active_this_round?(&1, played))
+      |> with_halves(inputs)
       |> Enum.sort_by(&{-&1.points, &1.rank})
       |> with_round_facts(inputs)
 
@@ -1966,6 +1976,7 @@ defmodule Ainalrami.Pairing do
     {active, batch} =
       field
       |> Enum.filter(&active_this_round?(&1, played))
+      |> with_halves(ctx)
       |> batch_round_facts(ctx, batch)
 
     brackets =
@@ -2527,6 +2538,48 @@ defmodule Ainalrami.Pairing do
     players
     |> Enum.map_reduce(%{}, &with_floats(&1, by_rank, played, ctx, &2))
     |> elem(0)
+    |> with_opposition(played, ctx)
+  end
+
+  # The Teapot system's fifth rule (`:opposition`): how far a player's rating is
+  # from the average of the rated players (`lean`), and the sum of that over
+  # everybody they have played (`met`). No rating and no game are both average:
+  # zero.
+  defp with_opposition(players, _played, %{opposition: false}), do: players
+
+  defp with_opposition(players, played, _ctx) do
+    rating = fn p -> max(Map.get(p, :fide_rating) || 0, 0) end
+    rated = players |> Enum.map(rating) |> Enum.reject(&(&1 == 0))
+    average = if rated == [], do: 0, else: round(Enum.sum(rated) / length(rated))
+
+    lean =
+      Map.new(players, fn p ->
+        {p.rank, if(rating.(p) == 0, do: 0, else: rating.(p) - average)}
+      end)
+
+    Enum.map(players, fn player ->
+      met =
+        for game <- Enum.take(player.games, played), played?(game), reduce: 0 do
+          sum -> sum + Map.fetch!(lean, game.opponent_rank)
+        end
+
+      Map.merge(player, %{lean: Map.fetch!(lean, player.rank), met: met})
+    end)
+  end
+
+  # Which half of their score group a player is in, of the players paired this
+  # round: 1 for the higher ranked half, 2 for the rest. `field` is those players,
+  # with the scores they are paired by.
+  defp with_halves(field, %{opposition: false}), do: field
+
+  defp with_halves(field, _ctx) do
+    upper =
+      for {_points, group} <- Enum.group_by(field, & &1.points),
+          player <- group |> Enum.sort_by(& &1.rank) |> Enum.take(div(length(group), 2)),
+          into: MapSet.new(),
+          do: player.rank
+
+    Enum.map(field, &Map.put(&1, :half, if(MapSet.member?(upper, &1.rank), do: 1, else: 2)))
   end
 
   defp with_floats(player, by_rank, played, ctx, memo) do
@@ -2534,9 +2587,47 @@ defmodule Ainalrami.Pairing do
     {two, memo} = float_direction(player, 2, by_rank, played, ctx, memo)
     player = Map.put(player, :floats, %{1 => one, 2 => two})
 
-    if ctx.float_memory,
-      do: with_float_counts(player, by_rank, played, ctx, memo),
-      else: {player, memo}
+    player =
+      if ctx.colour_memory,
+        do: Map.put(player, :refused, refused_so_far(player, played)),
+        else: player
+
+    {player, memo} =
+      if ctx.float_memory,
+        do: with_float_counts(player, by_rank, played, ctx, memo),
+        else: {player, memo}
+
+    if ctx.bad_luck do
+      {luck, memo} = luck_so_far(player, by_rank, played, ctx, memo)
+      {Map.put(player, :bar, luck.total), memo}
+    else
+      {player, memo}
+    end
+  end
+
+  # The Teapot system's bar (`:bad_luck`, `bad_luck/2`): one for every game so far
+  # against somebody on another score, one for every game with the other colour
+  # than the one due. Games only: a bye is a downfloat to FIDE (1.4), but one
+  # somebody asked for is not bad luck, and one they were given is a point.
+  defp luck_so_far(player, by_rank, played, ctx, memo) do
+    {floats, memo} =
+      player.games
+      |> Enum.take(played)
+      |> Enum.with_index()
+      |> Enum.filter(fn {game, _} -> played?(game) end)
+      |> Enum.reduce({%{down: 0, up: 0, none: 0}, memo}, fn {_, i}, {floats, memo} ->
+        {way, memo} = float_direction(player, played - i, by_rank, played, ctx, memo)
+        {Map.update!(floats, way, &(&1 + 1)), memo}
+      end)
+
+    refused = refused_so_far(player, played)
+
+    {%{
+       floated_down: floats.down,
+       floated_up: floats.up,
+       refused: refused,
+       total: floats.down + floats.up + refused
+     }, memo}
   end
 
   # The Teapot system's own rule (`:float_memory`): how often a player has floated
@@ -2550,6 +2641,20 @@ defmodule Ainalrami.Pairing do
       end)
 
     {Map.put(player, :float_counts, counts), memo}
+  end
+
+  # The Teapot system's second rule (`:colour_memory`): in how many games so far
+  # the player did not get the colour they were due when the round was paired. A
+  # first game refuses nobody, nor does a round without a game.
+  defp refused_so_far(player, played) do
+    games = Enum.take(player.games, played)
+
+    games
+    |> Enum.with_index()
+    |> Enum.count(fn {game, i} ->
+      played?(game) and
+        colour_stats(%{player | games: Enum.take(games, i)}).preference == invert(game.colour)
+    end)
   end
 
   # Which way a player was floated `rounds_back` rounds ago (C.04.3 A.4). A
@@ -2758,10 +2863,19 @@ defmodule Ainalrami.Pairing do
     end)
   end
 
-  # The direct bracket has FIDE's colour and float criteria written into it a
-  # second time, so a round with the Teapot system's two pairs without it.
-  defp round_env(nil), do: env_flags()
-  defp round_env(_float_memory), do: Map.put(env_flags(), "AINALRAMI_DIRECT", "off")
+  # Whether the ladder has a rung of the Teapot system's own. The direct walk
+  # has FIDE's criteria written into it a second time, so such a round takes the
+  # best matchings instead (`direct_optimum/10`). `colour_memory: :pair` and
+  # `colour_tie` add no rung: who meets whom stays the same.
+  defp own_rungs?(ctx),
+    do:
+      ctx.float_memory != nil or ctx.bad_luck or ctx.opposition or
+        ctx.colour_memory in [:opponents, :both]
+
+  defp teapot?(opts),
+    do:
+      opts[:float_memory] != nil or opts[:colour_memory] != nil or opts[:bad_luck] == true or
+        opts[:colour_tie] != nil or opts[:opposition] == true
 
   defp env_flag(ctx, name), do: Map.fetch!(ctx.env, name)
 
@@ -3040,6 +3154,7 @@ defmodule Ainalrami.Pairing do
     # headroom in each band, never changes an ordering.
     {places, place_span} = score_places(field)
     count_span = length(field) + 1
+    opposition = opposition_bound(field, inputs)
 
     # The inputs, and what the field determines once the pre-pass has run
     # (see "The round context" above `round_inputs/5`).
@@ -3055,12 +3170,24 @@ defmodule Ainalrami.Pairing do
           places: places,
           place_span: place_span,
           count_span: count_span,
-          reserve: 2 * count_span * count_span * count_span
+          reserve: 2 * count_span * count_span * count_span,
+          opposition: opposition,
+          own: own_spans(inputs, count_span) * opposition_spans(inputs, count_span, opposition)
         }
       })
 
     Map.put(ctx, :outside, outside_layout(field, ctx))
   end
+
+  # What the Teapot system's own rungs add to the product of the spans:
+  # `round_ceiling/2` bounds FIDE's.
+  defp own_spans(%{float_memory: nil, colour_memory: nil, bad_luck: false}, _s), do: 1
+
+  defp own_spans(%{played: played}, s),
+    do: Integer.pow(s * (played + 1), 3) * s * bar_span(played)
+
+  defp opposition_spans(%{opposition: false}, _s, _most), do: 1
+  defp opposition_spans(_inputs, s, most), do: s * s * (2 * most + 1)
 
   # Where the rungs that can be non-zero for a pair OUTSIDE the bracket sit
   # in the packed weight - see `outside_edge_weight/6`. Read off the ladder
@@ -3227,6 +3354,18 @@ defmodule Ainalrami.Pairing do
 
   defp validate_opt!(:float_memory, v), do: bad_opt!(:float_memory, v)
 
+  defp validate_opt!(:colour_memory, v) when v in [nil, :pair, :opponents, :both], do: :ok
+  defp validate_opt!(:colour_memory, v), do: bad_opt!(:colour_memory, v)
+
+  defp validate_opt!(:bad_luck, v) when is_boolean(v) or is_nil(v), do: :ok
+  defp validate_opt!(:bad_luck, v), do: bad_opt!(:bad_luck, v)
+
+  defp validate_opt!(:colour_tie, v) when v in [nil, :lower_white], do: :ok
+  defp validate_opt!(:colour_tie, v), do: bad_opt!(:colour_tie, v)
+
+  defp validate_opt!(:opposition, v) when is_boolean(v) or is_nil(v), do: :ok
+  defp validate_opt!(:opposition, v), do: bad_opt!(:opposition, v)
+
   defp validate_opt!(key, v)
        when key in [
               :expected_rounds,
@@ -3258,6 +3397,17 @@ defmodule Ainalrami.Pairing do
 
   defp opt_expects(:float_memory),
     do: "where the whole tournament's floats count: :before_c14, :after_c17, :after_c21 or nil"
+
+  defp opt_expects(:colour_memory),
+    do: "where the whole tournament's refused colours count: :pair, :opponents, :both or nil"
+
+  defp opt_expects(:bad_luck), do: "whether the bar of bad luck counts: true, false or nil"
+
+  defp opt_expects(:colour_tie),
+    do: "who gets their colour when nothing tells two players apart: :lower_white or nil"
+
+  defp opt_expects(:opposition),
+    do: "whether the ratings of the opponents so far count: true, false or nil"
 
   defp opt_expects(:initial_colour), do: ~s(the drawing of lots, "w" or "b", or nil to infer it)
 
@@ -4814,32 +4964,69 @@ defmodule Ainalrami.Pairing do
         arr = List.to_tuple(combined)
         wl = local_graph_length(nsgb)
 
-        if wl <= @direct_small_max do
-          weights = small_weights(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?)
-          {:ok, direct_small(arr, weights, wl, m, sgb, nsgb, wsgb, ctx, pool, :all, stuck?)}
-        else
-          try do
+        cond do
+          wl <= @direct_small_max ->
+            weights = small_weights(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?)
+            small = direct_small(arr, weights, wl, m, sgb, nsgb, wsgb, ctx, pool, :all, stuck?)
+
+            if own_rungs?(ctx) and env_flag(ctx, "AINALRAMI_DIRECT") == "check",
+              do:
+                hold_optimum(
+                  small,
+                  weights,
+                  arr,
+                  m,
+                  sgb,
+                  nsgb,
+                  wsgb,
+                  ctx,
+                  single_bye?,
+                  pool,
+                  last?,
+                  stuck?
+                )
+
+            {:ok, small}
+
+          own_rungs?(ctx) ->
+            {:ok, direct_optimum(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?, stuck?)}
+
+          true ->
             try do
-              budget = plain_budget(ctx, nsgb)
-              direct_walk(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?, false, budget)
+              try do
+                budget = plain_budget(ctx, nsgb)
+                direct_walk(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?, false, budget)
+              catch
+                # The same walk again, pruned (see "The pruned walk" below): it
+                # visits the same choices in the same order less the subtrees
+                # shown to hold no complete answer, so it ends as the plain walk
+                # would have with no budget at all.
+                :throw, {:direct_abort, :budget} ->
+                  cert_count(ctx, :direct_pruned)
+                  budget = @direct_pruned_budget_per_member * nsgb + 2048
+
+                  direct_walk(
+                    arr,
+                    m,
+                    sgb,
+                    nsgb,
+                    wsgb,
+                    ctx,
+                    single_bye?,
+                    pool,
+                    last?,
+                    true,
+                    budget
+                  )
+              end
             catch
-              # The same walk again, pruned (see "The pruned walk" below): it
-              # visits the same choices in the same order less the subtrees
-              # shown to hold no complete answer, so it ends as the plain walk
-              # would have with no budget at all.
-              :throw, {:direct_abort, :budget} ->
-                cert_count(ctx, :direct_pruned)
-                budget = @direct_pruned_budget_per_member * nsgb + 2048
-                direct_walk(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?, true, budget)
+              :throw, {:direct_abort, reason} when wl <= @direct_small_fallback_max ->
+                direct_small_after_walk(reason, arr, wl, m, sgb, nsgb, wsgb, ctx, single_bye?, {
+                  pool,
+                  last?,
+                  stuck?
+                })
             end
-          catch
-            :throw, {:direct_abort, reason} when wl <= @direct_small_fallback_max ->
-              direct_small_after_walk(reason, arr, wl, m, sgb, nsgb, wsgb, ctx, single_bye?, {
-                pool,
-                last?,
-                stuck?
-              })
-          end
         end
       catch
         :throw, {:direct_abort, reason} ->
@@ -5469,17 +5656,15 @@ defmodule Ainalrami.Pairing do
         end
       )
 
-    full = Bitwise.bsl(1, wl) - 1
-
     optima =
       case listing do
         :all ->
-          enumerate_optima(full, adj, [], 0, {nil, []})
+          enumerate_optima(wl, adj)
 
         :bounded ->
           {best, list, _left} =
             enumerate_bounded(
-              full,
+              Bitwise.bsl(1, wl) - 1,
               adj,
               heaviest_edges(weights, wl),
               [],
@@ -5497,26 +5682,34 @@ defmodule Ainalrami.Pairing do
       {_best, optima} ->
         optima = Enum.map(optima, &partner_tuple(&1, wl))
         chosen = small_stages(optima, arr, sgb, nsgb, ctx)
-        partner = for i <- 0..(nsgb - 1)//1, p = elem(chosen, i), p < nsgb, into: %{}, do: {i, p}
-        floater = Enum.find(0..(nsgb - 1)//1, &(not is_map_key(partner, &1)))
-
-        stuck_mdp? =
-          stuck? and floater != nil and floater < sgb and stuck_member?(adj, floater, nsgb)
-
-        if floater != nil and
-             (elem(chosen, floater) != nsgb or
-                (pool != nil and floater not in pool and not stuck_mdp?)),
-           do: throw({:direct_abort, :floater})
-
-        if stuck_mdp?, do: cert_count(ctx, :direct_small_stuck_mdp)
-
-        if map_size(partner) + if(floater, do: 1, else: 0) != nsgb,
-          do: throw({:direct_abort, :shape})
-
-        pairs = Enum.flat_map(partner, fn {i, p} -> if i < p, do: [{i, p}], else: [] end)
+        result = chosen_result(chosen, adj, arr, m, sgb, nsgb, wsgb, ctx, pool, stuck?)
         cert_count(ctx, :direct_small_ok)
-        direct_result(%{arr: arr, nsgb: nsgb, ctx: ctx}, %{pairs: pairs}, m, wsgb)
+        result
     end
+  end
+
+  # The answer from the matching the filters end on, `chosen` (every vertex's
+  # partner, the stand-in at `nsgb`), once its floater is shown to be one the
+  # field below takes.
+  defp chosen_result(chosen, adj, arr, m, sgb, nsgb, wsgb, ctx, pool, stuck?) do
+    partner = for i <- 0..(nsgb - 1)//1, p = elem(chosen, i), p < nsgb, into: %{}, do: {i, p}
+    floater = Enum.find(0..(nsgb - 1)//1, &(not is_map_key(partner, &1)))
+
+    stuck_mdp? =
+      stuck? and floater != nil and floater < sgb and stuck_member?(adj, floater, nsgb)
+
+    if floater != nil and
+         (elem(chosen, floater) != nsgb or
+            (pool != nil and floater not in pool and not stuck_mdp?)),
+       do: throw({:direct_abort, :floater})
+
+    if stuck_mdp?, do: cert_count(ctx, :direct_small_stuck_mdp)
+
+    if map_size(partner) + if(floater, do: 1, else: 0) != nsgb,
+      do: throw({:direct_abort, :shape})
+
+    pairs = Enum.flat_map(partner, fn {i, p} -> if i < p, do: [{i, p}], else: [] end)
+    direct_result(%{arr: arr, nsgb: nsgb, ctx: ctx}, %{pairs: pairs}, m, wsgb)
   end
 
   # The small bracket where the walk gave up on a bracket of 13-16 vertices -
@@ -5578,41 +5771,89 @@ defmodule Ainalrami.Pairing do
     end)
   end
 
-  # Every perfect matching of the graph on the vertices in `mask`, keeping
-  # the heaviest: `{weight, [pairs]}`.
-  defp enumerate_optima(0, _adj, pairs, w, {best, list}) do
-    cond do
-      best == nil or w > best -> {w, [pairs]}
-      w == best -> {best, [pairs | list]}
-      true -> {best, list}
+  # Every heaviest perfect matching of a graph of `n` vertices, `{weight, [pairs]}`, or
+  # `{nil, []}` without a perfect one. `adj` has every vertex's edges to higher ones,
+  # `{vertex, weight}`. The lowest vertex left is always the next to get a partner, so
+  # the same vertices are left over again and again (12 vertices have 10,395 perfect
+  # matchings, but few sets of leftovers): `heaviest_rest/4` works out once what each
+  # set can weigh, and the list follows only the choices that reach it.
+  defp enumerate_optima(n, adj) do
+    full = Bitwise.bsl(1, n) - 1
+
+    case heaviest_rest(full, 0, adj, %{0 => 0}) do
+      {nil, _known} -> {nil, []}
+      {best, known} -> {best, list_optima(full, 0, adj, known, [], [])}
     end
   end
 
-  defp enumerate_optima(mask, adj, pairs, w, acc) do
-    u = lowest_bit(mask, 0)
+  # What the vertices in `mask`, none below `from`, weigh at most when all are paired
+  # (`nil`: they cannot be), and what is known of every set seen on the way.
+  defp heaviest_rest(mask, from, adj, known) do
+    case known do
+      %{^mask => weight} ->
+        {weight, known}
+
+      _ ->
+        u = lowest_bit(mask, from)
+        rest = Bitwise.bxor(mask, Bitwise.bsl(1, u))
+        {weight, known} = heaviest_choice(elem(adj, u), rest, u + 1, adj, nil, known)
+        {weight, Map.put(known, mask, weight)}
+    end
+  end
+
+  defp heaviest_choice([], _rest, _from, _adj, best, known), do: {best, known}
+
+  defp heaviest_choice([{v, w} | edges], rest, from, adj, best, known) do
+    bit = Bitwise.bsl(1, v)
+
+    if Bitwise.band(rest, bit) == 0 do
+      heaviest_choice(edges, rest, from, adj, best, known)
+    else
+      {weight, known} = heaviest_rest(Bitwise.bxor(rest, bit), from, adj, known)
+
+      best =
+        if weight != nil and (best == nil or w + weight > best), do: w + weight, else: best
+
+      heaviest_choice(edges, rest, from, adj, best, known)
+    end
+  end
+
+  defp list_optima(0, _from, _adj, _known, pairs, list), do: [pairs | list]
+
+  defp list_optima(mask, from, adj, known, pairs, list) do
+    best = Map.fetch!(known, mask)
+    u = lowest_bit(mask, from)
     rest = Bitwise.bxor(mask, Bitwise.bsl(1, u))
 
-    Enum.reduce(elem(adj, u), acc, fn {v, wv}, acc ->
-      bit_v = Bitwise.bsl(1, v)
+    Enum.reduce(elem(adj, u), list, fn {v, w}, list ->
+      bit = Bitwise.bsl(1, v)
 
-      if Bitwise.band(rest, bit_v) != 0,
-        do: enumerate_optima(Bitwise.bxor(rest, bit_v), adj, [{u, v} | pairs], w + wv, acc),
-        else: acc
+      with true <- Bitwise.band(rest, bit) != 0,
+           left = Bitwise.bxor(rest, bit),
+           weight when weight != nil <- Map.fetch!(known, left),
+           true <- w + weight == best do
+        list_optima(left, u + 1, adj, known, [{u, v} | pairs], list)
+      else
+        _ -> list
+      end
     end)
   end
 
-  # `enumerate_optima/5` less the partial matchings that cannot reach the
+  # `enumerate_optima/2` less the partial matchings that cannot reach the
   # heaviest weight found so far: a perfect matching of the vertices left
   # weighs at most half the sum of their heaviest edges (`top`, doubled
   # below to stay in integers), and a branch whose bound falls short of the
   # best cannot hold an optimum. Ties are kept, so the optima listed are
-  # exactly `enumerate_optima/5`'s.
+  # exactly `enumerate_optima/2`'s.
   #
   # The accumulator carries the steps left (`@small_fallback_nodes` to
   # start with) as its third element.
   defp enumerate_bounded(0, _adj, _top, pairs, w, {best, list, left}) do
-    {best, list} = enumerate_optima(0, nil, pairs, w, {best, list})
-    {best, list, left}
+    cond do
+      best == nil or w > best -> {w, [pairs], left}
+      w == best -> {best, [pairs | list], left}
+      true -> {best, list, left}
+    end
   end
 
   defp enumerate_bounded(mask, adj, top, pairs, w, {best, list, left}) do
@@ -5656,8 +5897,9 @@ defmodule Ainalrami.Pairing do
     end)
   end
 
+  # The lowest vertex in `mask`, looked for from `i` up.
   defp lowest_bit(mask, i) do
-    if Bitwise.band(mask, 1) == 1, do: i, else: lowest_bit(Bitwise.bsr(mask, 1), i + 1)
+    if Bitwise.band(Bitwise.bsr(mask, i), 1) == 1, do: i, else: lowest_bit(mask, i + 1)
   end
 
   defp partner_tuple(pairs, wl) do
@@ -5819,6 +6061,414 @@ defmodule Ainalrami.Pairing do
           Map.put(acc, {i, nsgb}, if(i in pool, do: ideal, else: short))
         end)
     end
+  end
+
+  ## ---------- the best matchings ----------
+  #
+  # A larger bracket with rungs of the Teapot system's own. The small bracket's
+  # argument holds at any size: the filters are choices among the heaviest
+  # perfect matchings of the bracket's graph. Instead of listing them all,
+  # `Ainalrami.OptimalMatchings` solves the graph once, on weights that hold only
+  # what can differ in this bracket (`narrow_rows/8`), and keeps the edges such
+  # a matching can use. With the opponents' ratings in the ladder those are
+  # seldom more than the pairs of one matching and a few that could swap.
+  # The filters then ask their questions of that:
+  #
+  #   * 4.2: no MDP may have a choice between a resident and the stand-in; where
+  #     one has, the bracket is left to the filters;
+  #   * 4.3: each MDP in rank order takes the best-ranked resident some matching
+  #     left gives it (`OptimalMatchings.settle/2`);
+  #   * 4.4: the rest of the residents and their halves follow;
+  #   * 4.5-4.7: if some matching left has S1 against S2, that is the fewest
+  #     exchanges there can be - none - and only such matchings stay
+  #     (`OptimalMatchings.across/2`). Otherwise the three filters are one sum over
+  #     the pairs (`exchange_order/3`) and the matchings with the largest stay
+  #     (`OptimalMatchings.prefer/2`);
+  #   * 4.8: each paired-down player in rank order takes the best-ranked partner
+  #     some matching left gives them.
+  defp direct_optimum(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?, stuck?) do
+    wl = local_graph_length(nsgb)
+    rows = narrow_rows(arr, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?)
+
+    choice =
+      case OptimalMatchings.open(wl, rows) do
+        {:ok, choice} -> choice
+        :none -> throw({:direct_abort, :no_perfect})
+      end
+
+    mate = best_choice(choice, sgb, nsgb, ctx).mate
+    chosen = List.to_tuple(for v <- 0..(wl - 1)//1, do: Map.fetch!(mate, v))
+    adj = List.to_tuple(rows)
+    result = chosen_result(chosen, adj, arr, m, sgb, nsgb, wsgb, ctx, pool, stuck?)
+    cert_count(ctx, :direct_optimum_ok)
+    result
+  end
+
+  # A small bracket is answered from the list of its best matchings. With
+  # AINALRAMI_DIRECT=check it also shows what the larger ones rest on: that the
+  # narrow weights are there for the same edges and put ALL perfect matchings in the
+  # same order, not only the best one first, and that the answer is the same.
+  defp hold_optimum(
+         small,
+         weights,
+         arr,
+         m,
+         sgb,
+         nsgb,
+         wsgb,
+         ctx,
+         single_bye?,
+         pool,
+         last?,
+         stuck?
+       ) do
+    wl = local_graph_length(nsgb)
+    rows = narrow_rows(arr, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?)
+
+    wide =
+      for i <- 0..(wl - 1)//1, j <- (i + 1)..(wl - 1)//1, get_w(weights, i, j) != 0, do: {i, j}
+
+    narrow = for {row, i} <- Enum.with_index(rows), {j, w} <- row, into: %{}, do: {{i, j}, w}
+
+    if wide != Enum.sort(Map.keys(narrow)),
+      do: raise("the best matchings: the narrow weights have other edges")
+
+    if wl <= 8 do
+      bare = List.to_tuple(for row <- rows, do: Enum.map(row, fn {j, _} -> {j, 0} end))
+      {_, matchings} = enumerate_optima(wl, bare)
+
+      matchings
+      |> Enum.map(fn pairs ->
+        {Enum.sum(for {i, j} <- pairs, do: get_w(weights, i, j)),
+         Enum.sum(for pair <- pairs, do: Map.fetch!(narrow, pair))}
+      end)
+      |> Enum.sort()
+      |> Enum.chunk_every(2, 1, :discard)
+      |> Enum.each(fn [{wide_a, narrow_a}, {wide_b, narrow_b}] ->
+        if wide_a < wide_b != narrow_a < narrow_b or (wide_a == wide_b and narrow_a != narrow_b),
+          do: raise("the best matchings: the narrow weights order the matchings otherwise")
+      end)
+    end
+
+    optimum =
+      try do
+        direct_optimum(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?, stuck?)
+      catch
+        # Left to the filters; the list's answer is held to those all the same.
+        :throw, {:direct_abort, reason} -> {:left, reason}
+      end
+
+    cond do
+      match?({:left, _}, optimum) -> cert_count(ctx, {:direct_optimum_left, elem(optimum, 1)})
+      optimum == small -> cert_count(ctx, :direct_optimum_held)
+      true -> raise("the best matchings differ from the list: #{inspect({optimum, small})}")
+    end
+  end
+
+  @doc false
+  # For the tests: what the filters choose among the best perfect matchings of any
+  # graph (`rows` as `OptimalMatchings.solve/2` takes them, `sgb` MDPs first, the
+  # stand-in, if any, at `nsgb`), from the list of them and by `best_choice/4`. Each a
+  # tuple with every vertex's partner, or `:aborted` where that way leaves the
+  # bracket to the filters.
+  def filters_two_ways(rows, sgb, nsgb) do
+    n = length(rows)
+    ctx = %{bands: %{count_span: nsgb + 1}, env: env_flags()}
+    arr = List.to_tuple(for i <- 0..(nsgb - 1)//1, do: %{points: if(i < sgb, do: 1.0, else: 0.0)})
+    {_, optima} = enumerate_optima(n, List.to_tuple(rows))
+
+    or_aborted = fn fun ->
+      try do
+        fun.()
+      catch
+        :throw, {:direct_abort, _} -> :aborted
+      end
+    end
+
+    if optima != [] do
+      {or_aborted.(fn ->
+         optima |> Enum.map(&partner_tuple(&1, n)) |> small_stages(arr, sgb, nsgb, ctx)
+       end),
+       or_aborted.(fn ->
+         {:ok, choice} = OptimalMatchings.open(n, rows)
+         mate = best_choice(choice, sgb, nsgb, ctx).mate
+         List.to_tuple(for v <- 0..(n - 1)//1, do: Map.fetch!(mate, v))
+       end)}
+    end
+  end
+
+  defp best_choice(choice, sgb, nsgb, ctx) do
+    # Filter 4.2, asked of every MDP before 4.3 settles the first.
+    if Enum.any?(0..(sgb - 1)//1, &OptimalMatchings.open?(choice, &1, nsgb)),
+      do: throw({:direct_abort, :mdp_may_float})
+
+    # Filter 4.3.
+    choice =
+      0..(sgb - 1)//1
+      |> Enum.reduce(choice, &OptimalMatchings.settle(&2, &1))
+      |> OptimalMatchings.strip()
+
+    # Filter 4.4.
+    taken = for v <- 0..(sgb - 1)//1, into: %{}, do: {Map.fetch!(choice.mate, v), true}
+    remainder = Enum.reject(sgb..(nsgb - 1)//1, &is_map_key(taken, &1))
+    index = remainder |> Enum.with_index() |> Map.new()
+    rp = Enum.count(remainder, &(Map.fetch!(choice.mate, &1) < &1))
+    first? = fn v -> Map.fetch!(index, v) < rp end
+
+    # Filters 4.5-4.7. The stand-in plays somebody of S2, as those of S1 do.
+    choice =
+      if choice.near == %{} do
+        choice
+      else
+        first =
+          List.to_tuple(for v <- 0..nsgb, do: v == nsgb or (is_map_key(index, v) and first?.(v)))
+
+        case OptimalMatchings.across(choice, first) do
+          {:ok, choice} ->
+            choice
+
+          :no ->
+            cert_count(ctx, :direct_optimum_exchanges)
+            OptimalMatchings.prefer(choice, exchange_order(index, rp, nsgb))
+        end
+      end
+
+    # Filter 4.8.
+    Enum.reduce(remainder, choice, fn v, choice ->
+      p = Map.fetch!(choice.mate, v)
+      if p > v and p < nsgb, do: OptimalMatchings.settle(choice, v), else: choice
+    end)
+  end
+
+  # Filters 4.5-4.7 as one value per pair, from its earlier member's place in
+  # the remainder: first the pairs that start in S1, as many as there can be
+  # (the fewest exchanges); then the smallest sum of the places (4.5); then, from
+  # the last of S1 up, who does not start a pair (4.6); then, from the first of
+  # S2 down, who does (4.7). The last two are read as binary numbers, a digit per
+  # player, so the player asked first outweighs all others together. How
+  # many pairs there are, and how many start in S1, is the same in every
+  # matching by the time it matters, so a value may count from any zero.
+  defp exchange_order(index, rp, nsgb) do
+    size = map_size(index)
+    joiners = Integer.pow(2, size - rp)
+    leavers = Integer.pow(2, rp)
+    [wide, wider] = [joiners * leavers * (rp + 1), size * size + 1]
+
+    fn
+      _member, ^nsgb ->
+        0
+
+      a, _b ->
+        place = Map.fetch!(index, a)
+
+        if place < rp,
+          do: (wider + size - place) * wide + (leavers - Integer.pow(2, place)) * joiners,
+          else: (size - place) * wide + Integer.pow(2, size - 1 - place)
+    end
+  end
+
+  # The graph `small_weights/9` builds, as rows for `OptimalMatchings.solve/2`,
+  # on the narrowest weights that put its perfect matchings in the same order.
+  #
+  # All of them have the same number of pairs inside the bracket (`pairs`) and,
+  # in an odd bracket, one edge to the stand-in. So a rung that is the same for
+  # every edge of a kind says nothing here, another may count from its least
+  # value, and its radix need not be larger than what `pairs` edges can add up
+  # to. The field's own weights are wide enough for any bracket of the round: with
+  # all five rules 370 to 460 bits in a field of 1,000, against 40 to 120 here, 300 at most.
+  #
+  # A rung is read off the ladder itself, but not for every edge: apart from HV
+  # and OP, which are worked out per pair, all of them are functions of what
+  # `rung_class/3` lists of either player and of which of the two is placed
+  # higher. So the ladder is asked once for every two classes.
+  defp narrow_rows(arr, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?) do
+    pairs = div(nsgb, 2)
+    {classes, first, last} = rung_classes(arr, sgb, nsgb, ctx)
+    count = map_size(first)
+
+    values =
+      for a <- 0..(count - 1)//1,
+          i = Map.fetch!(first, a),
+          b <- 0..(count - 1)//1,
+          j = Map.get(last, b, -1),
+          i < j,
+          x = elem(arr, i),
+          y = elem(arr, j),
+          colour_compatible?(ctx, x, y),
+          into: %{},
+          do: {{a, b}, shared_rungs(x, y, 0, ctx, single_bye?)}
+
+    if values == %{}, do: throw({:direct_abort, :no_perfect})
+
+    stand_in = stand_in_rungs(arr, nsgb, wsgb, ctx, single_bye?, pool, last?)
+    {least, most} = values |> Map.values() |> rung_range()
+
+    {least_s, most_s} =
+      if stand_in == [], do: {least, least}, else: rung_range(Enum.map(stand_in, &elem(&1, 1)))
+
+    spans =
+      Enum.zip_with([least, most, least_s, most_s], fn [lo, hi, lo_s, hi_s] ->
+        pairs * (hi - lo) + (hi_s - lo_s) + 1
+      end)
+
+    fold = fn values, least ->
+      [values, least, spans]
+      |> Enum.zip_reduce(0, fn [value, lo, span], acc -> acc * span + value - lo end)
+    end
+
+    # What is worked out per pair goes below: HV is a bit, OP the opposition
+    # counted from its largest possible value in this bracket.
+    {op_most, op_span} = opposition_width(arr, nsgb, pairs, ctx)
+    low = if ctx.opposition, do: (pairs + 1) * op_span, else: 1
+
+    table =
+      List.to_tuple(
+        for a <- 0..(count - 1)//1 do
+          List.to_tuple(
+            for b <- 0..(count - 1)//1 do
+              case values do
+                %{{^a, ^b} => v} -> fold.(v, least) * low
+                _ -> nil
+              end
+            end
+          )
+        end
+      )
+
+    facts =
+      List.to_tuple(
+        for i <- 0..(nsgb - 1)//1 do
+          p = elem(arr, i)
+
+          if ctx.opposition,
+            do: {p.rank, elem(classes, i), {p.points, p.half}, p.met, p.lean},
+            else: {p.rank, elem(classes, i), nil, 0, 0}
+        end
+      )
+
+    stand_in = Map.new(stand_in, fn {i, v} -> {i, fold.(v, least_s) * low} end)
+
+    rows =
+      for i <- 0..(nsgb - 1)//1 do
+        p = elem(arr, i)
+        {_, class, _, _, _} = own = elem(facts, i)
+        forbidden = if ctx.forbidden, do: Map.get(ctx.forbidden, p.rank)
+        tail = if w = Map.get(stand_in, i), do: [{nsgb, w}], else: []
+        env = {facts, elem(table, class), met_set(p), forbidden, own, op_most, op_span}
+        narrow_row(nsgb - 1, max(i + 1, sgb), env, tail)
+      end
+
+    if rem(nsgb, 2) == 0, do: rows, else: rows ++ [[]]
+  end
+
+  # One player's edges to the members at `j` and before it, down to `from`.
+  defp narrow_row(j, from, _env, acc) when j < from, do: acc
+
+  defp narrow_row(j, from, {facts, table, met, forbidden, own, most, span} = env, acc) do
+    {rank, class, side, met_j, lean_j} = elem(facts, j)
+
+    case elem(table, class) do
+      nil ->
+        narrow_row(j - 1, from, env, acc)
+
+      w ->
+        if is_map_key(met, rank) or forbids?(forbidden, rank) do
+          narrow_row(j - 1, from, env, acc)
+        else
+          {_, _, own_side, met_i, lean_i} = own
+          w = if own_side == side, do: w, else: w + span
+          w = w + most - met_i * lean_j - met_j * lean_i
+          narrow_row(j - 1, from, env, [{j, w} | acc])
+        end
+    end
+  end
+
+  # OP's largest value for a pair of this bracket, and the radix that holds the
+  # sum over all its pairs.
+  defp opposition_width(_arr, _nsgb, _pairs, %{opposition: false}), do: {0, 0}
+
+  defp opposition_width(arr, nsgb, pairs, ctx) do
+    most = opposition_bound(for(i <- 0..(nsgb - 1)//1, do: elem(arr, i)), ctx)
+    {most, pairs * 2 * most + 1}
+  end
+
+  @pair_rungs ["HV upper half against lower", "OP opposition so far"]
+
+  # A pair's rungs less HV and OP, in ladder order.
+  defp shared_rungs(a, b, reach, ctx, single_bye?) do
+    for {label, value, _span} <- edge_rungs(a, b, reach, ctx, ctx.bands, single_bye?),
+        label not in @pair_rungs,
+        do: value
+  end
+
+  # The stand-in's edges in an odd bracket, as `[{member, rungs}]`, scored as
+  # `small_weights/9` scores them: on the local graph a member's float to the
+  # first partner it has in the next group; on the field graph the same for
+  # everybody the field below takes and one C8 unit less for the others; in the
+  # last bracket nothing at all.
+  defp stand_in_rungs(arr, nsgb, wsgb, ctx, single_bye?, pool, last?) do
+    p = elem(arr, 0)
+
+    c8 = fn value ->
+      for {label, _, _} <- edge_rungs(p, p, 0, ctx, ctx.bands, false),
+          label not in @pair_rungs,
+          do: if(label == "C8 pairs next bracket", do: value, else: 0)
+    end
+
+    cond do
+      rem(nsgb, 2) == 0 ->
+        []
+
+      last? ->
+        none = c8.(0)
+        for i <- 0..(nsgb - 1)//1, do: {i, none}
+
+      pool != nil ->
+        {taken, other} = {c8.(1), c8.(0)}
+        pool = MapSet.new(pool)
+        for i <- 0..(nsgb - 1)//1, do: {i, if(MapSet.member?(pool, i), do: taken, else: other)}
+
+      true ->
+        for i <- 0..(nsgb - 1)//1,
+            a = elem(arr, i),
+            j =
+              Enum.find(nsgb..(wsgb - 1)//1, fn j ->
+                b = elem(arr, j)
+                legal_pair?(ctx, a, b) and colour_compatible?(ctx, a, b)
+              end),
+            b = elem(arr, j),
+            do: {i, shared_rungs(a, b, 1, ctx, single_bye?)}
+    end
+  end
+
+  # Everything the rungs but HV and OP read of a player, as a number per
+  # member: `{numbers, first, last}`, with the first and the last member that
+  # has each. The last is a resident, or missing: only a resident is the lower
+  # placed of a pair.
+  defp rung_classes(arr, sgb, nsgb, ctx) do
+    {numbers, _, first, last} =
+      Enum.reduce(0..(nsgb - 1)//1, {[], %{}, %{}, %{}}, fn i, {numbers, seen, first, last} ->
+        key = rung_class(elem(arr, i), ctx)
+        number = Map.get(seen, key, map_size(seen))
+        last = if i >= sgb, do: Map.put(last, number, i), else: last
+
+        {[number | numbers], Map.put(seen, key, number), Map.put_new(first, number, i), last}
+      end)
+
+    {numbers |> Enum.reverse() |> List.to_tuple(), first, last}
+  end
+
+  defp rung_class(p, ctx) do
+    {p.points, p.colour_stats, Map.get(p, :floats), Map.get(p, :float_counts),
+     Map.get(p, :refused), Map.get(p, :bar), bye_candidate?(ctx, p, ctx.bye_score),
+     unplayed_rank(p, ctx)}
+  end
+
+  # The least and the largest value of every rung over some edges.
+  defp rung_range([values | rest]) do
+    Enum.reduce(rest, {values, values}, fn values, {least, most} ->
+      {Enum.zip_with(least, values, &min/2), Enum.zip_with(most, values, &max/2)}
+    end)
   end
 
   ## ---------- the graph ----------
@@ -6801,7 +7451,9 @@ defmodule Ainalrami.Pairing do
           # is too.
           s = st.bands.count_span
           ps = st.bands.place_span
-          span_product = Integer.pow(s, 12) * Integer.pow(ps, 6) * Integer.pow(s, 4) * 64
+
+          span_product =
+            Integer.pow(s, 12) * Integer.pow(ps, 6) * Integer.pow(s, 4) * 64 * st.bands.own
 
           ceiling =
             2 * span_product * st.bands.reserve * st.transposition.scale * s *
@@ -7448,7 +8100,7 @@ defmodule Ainalrami.Pairing do
     n = field_size
     s = st.bands.count_span
     ps = st.bands.place_span
-    span_product = Integer.pow(s, 12) * Integer.pow(ps, 6) * Integer.pow(s, 4) * 64
+    span_product = Integer.pow(s, 12) * Integer.pow(ps, 6) * Integer.pow(s, 4) * 64 * st.bands.own
 
     round_scale =
       if st.transposition.scale == 1, do: 1, else: Integer.pow(n + 2, div(n, 2) + 1)
@@ -8218,7 +8870,10 @@ defmodule Ainalrami.Pairing do
                   {"C19 upfloat scores r-1", c19, p},
                   {"C20 downfloat scores r-2", c20, p},
                   {"C21 upfloat scores r-2", c21, p}
-                  | at.(:after_c21) ++ eligibility_mode_rung(ctx, s)
+                  | at.(:after_c21) ++
+                      colour_memory_rung(a, b, reach, ctx, s) ++
+                      bad_luck_rung(a, b, reach, ctx, s) ++
+                      opposition_rungs(a, b, reach, ctx, s) ++ eligibility_mode_rung(ctx, s)
                 ]
           ]
     ]
@@ -8246,6 +8901,88 @@ defmodule Ainalrami.Pairing do
 
     [{"FD downfloats so far", down, span}, {"FU upfloats so far", up, span}]
   end
+
+  # The Teapot system's third criterion, RC: the players refused their colour are
+  # those refused least so far. C12 has settled how many there are. Two players
+  # due the same colour are one refusal, and Article 5.2 says whose; any other
+  # pair refuses nobody.
+  defp colour_memory_rung(a, b, reach, %{colour_memory: on} = ctx, s)
+       when on in [:opponents, :both] do
+    value =
+      if reach == 0 do
+        ctx.played - if(p = refused_now(ctx, a, b), do: p.refused, else: 0)
+      else
+        0
+      end
+
+    [{"RC refused colours so far", value, s * (ctx.played + 1)}]
+  end
+
+  defp colour_memory_rung(_a, _b, _reach, _ctx, _s), do: []
+
+  # Whichever of the pair does not get the colour they are due, or nil.
+  defp refused_now(ctx, a, b) do
+    due = a.colour_stats.preference
+
+    cond do
+      is_nil(due) or due != b.colour_stats.preference -> nil
+      choose_colour(ctx, a, b) == due -> b
+      true -> a
+    end
+  end
+
+  # The fourth, BL: of everybody who is downfloated, upfloated or refused in this
+  # bracket, the sum of their bars. Somebody hit twice counts twice. Phrased like
+  # FD, FU and RC, so that higher is better.
+  defp bad_luck_rung(_a, _b, _reach, %{bad_luck: false}, _s), do: []
+
+  defp bad_luck_rung(a, b, reach, ctx, s) do
+    most = 2 * ctx.played
+
+    value =
+      if reach == 0 do
+        crossing? = a.points > b.points
+        home = if crossing?, do: 0, else: a.bar
+        up = if crossing?, do: b.bar, else: 0
+        refused = if p = refused_now(ctx, a, b), do: p.bar, else: 0
+        b.bar + home + (most - up) + (most - refused)
+      else
+        0
+      end
+
+    [{"BL bad luck so far", value, s * bar_span(ctx.played)}]
+  end
+
+  # The last two. HV: inside a score group the upper half meets the lower half, as
+  # in Article 3.2's S1 and S2. OP: whoever has met strong opponents meets a weak
+  # one now, and the other way round - the sum over the players of (`met` times the
+  # new opponent's `lean`) is as small as possible.
+  defp opposition_rungs(_a, _b, _reach, %{opposition: false}, _s), do: []
+
+  defp opposition_rungs(a, b, reach, %{bands: %{opposition: most}}, s) do
+    {halves, opposition} =
+      if reach == 0 do
+        {bit(a.points != b.points or a.half != b.half), most - a.met * b.lean - b.met * a.lean}
+      else
+        {0, 0}
+      end
+
+    [
+      {"HV upper half against lower", halves, s},
+      {"OP opposition so far", opposition, s * (2 * most + 1)}
+    ]
+  end
+
+  # What OP's sum for one pair cannot exceed, either way.
+  defp opposition_bound(_field, %{opposition: false}), do: 0
+
+  defp opposition_bound(field, _inputs) do
+    largest = fn key -> field |> Enum.map(&abs(Map.fetch!(&1, key))) |> Enum.max(fn -> 0 end) end
+    2 * largest.(:met) * largest.(:lean)
+  end
+
+  # A bar is at most two a round, and a pair earns at most four of those.
+  defp bar_span(played), do: 8 * played + 1
 
   # C10-C21 for a pair inside the bracket, in ladder order.
   defp quality_values(a, b, bands) do
@@ -8995,13 +9732,13 @@ defmodule Ainalrami.Pairing do
 
   defp guarantee(:direct_local),
     do:
-      "The local graph's conditions hold and the direct walk met every rung's bound: " <>
+      "The local graph's conditions hold and the direct bracket met every rung's bound: " <>
         "the bracket's optimum over its own edges, the answer the filters read off it."
 
   defp guarantee({:direct_field, kind}),
     do:
       "Every optimum of the field graph pairs this bracket as its own optimum over " <>
-        "the floaters the field below can take (the #{kind} shape); the direct walk's " <>
+        "the floaters the field below can take (the #{kind} shape); the direct bracket's " <>
         "answer over that pool is the filters'."
 
   defp guarantee(:direct_empty),
@@ -9012,7 +9749,7 @@ defmodule Ainalrami.Pairing do
   defp guarantee(:direct_last),
     do:
       "The last bracket of an odd field: every optimum pairs all but one bye candidate " <>
-        "of least rank, so the direct walk with the bye as its floater is the filters' answer."
+        "of least rank, so the direct bracket with the bye as its floater is the filters' answer."
 
   defp guarantee(:dual_shift),
     do:
@@ -10325,6 +11062,32 @@ defmodule Ainalrami.Pairing do
     end)
   end
 
+  @doc """
+  Everybody's bad luck so far, keyed by rank: `%{floated_down: n, floated_up: n,
+  refused: n, total: n}`.
+
+  A game against somebody on another score is a float, down or up; a game with the
+  other colour than the one the player was due is a refusal. Only games that were
+  played count, so a bye puts nothing on the bar.
+
+  Not a FIDE figure. It can be read off any tournament, whatever system paired it;
+  the Teapot system pairs by it when asked to (`bad_luck: true`).
+  """
+  def bad_luck(players, opts \\ []) do
+    validate_input!(players, opts)
+    played = rounds_played(players)
+    ctx = %{bare_inputs(opts[:point_system]) | played: played}
+    by_rank = Map.new(players, &{&1.rank, &1})
+
+    players
+    |> Enum.map_reduce(%{}, fn player, memo ->
+      {luck, memo} = luck_so_far(player, by_rank, played, ctx, memo)
+      {{player.rank, luck}, memo}
+    end)
+    |> elem(0)
+    |> Map.new()
+  end
+
   @doc false
   # For each player C.2 rules out of the bye, the reason and the round of the
   # game that does it (1-based, the earliest), as `%{rank => {reason,
@@ -10401,7 +11164,7 @@ defmodule Ainalrami.Pairing do
   end
 
   defp assign_colour_with_history(ctx, {a, b}) do
-    case choose_colour(a, b) do
+    case choose_colour(ctx, a, b) do
       "w" ->
         {a.rank, b.rank}
 
@@ -10452,7 +11215,14 @@ defmodule Ainalrami.Pairing do
   # round-1 convention. Note this affects only which of the two players is
   # printed as White; the comparison harness is colour-blind, so nothing
   # here moves the match rate. It's correctness, not score.
-  defp choose_colour(player, opponent) do
+  #
+  # `claim/2` (the Teapot system's, not FIDE's) stands before 5.2.3: of two
+  # equally strong claims, the player refused more often so far is granted, and
+  # after that the one with more on their bar. Two
+  # ABSOLUTE claims stay with FIDE's order. They meet only as topscorers in the
+  # last round, and there 5.2.3 is what keeps a player from a third game running
+  # with the same colour, which C11 has already counted on.
+  defp choose_colour(ctx, player, opponent) do
     p = player.colour_stats
     o = opponent.colour_stats
 
@@ -10471,6 +11241,9 @@ defmodule Ainalrami.Pairing do
 
       o.strong? and not p.strong? ->
         invert(o.preference)
+
+      not p.absolute? and claim(ctx, player) != claim(ctx, opponent) ->
+        if claim(ctx, player) > claim(ctx, opponent), do: p.preference, else: invert(o.preference)
 
       true ->
         case first_colour_difference(player, opponent) do
@@ -10505,11 +11278,21 @@ defmodule Ainalrami.Pairing do
             # identical colour histories, so 5.2.4 was deciding, and in each
             # the engine preferred the lower TPN where the reference binary
             # preferred the higher score.
-            if {-player.points, player.rank} < {-opponent.points, opponent.rank},
-              do: p.preference,
-              else: invert(o.preference)
+            higher? = {-player.points, player.rank} < {-opponent.points, opponent.rank}
+
+            # The Teapot system's fourth rule stands in for 5.2.4: the lower
+            # ranked player gets White, whichever colour the two are due.
+            case ctx.colour_tie do
+              :lower_white -> if(higher?, do: "b", else: "w")
+              nil -> if(higher?, do: p.preference, else: invert(o.preference))
+            end
         end
     end
+  end
+
+  defp claim(ctx, player) do
+    {if(ctx.colour_memory in [:pair, :both], do: player.refused, else: 0),
+     if(ctx.bad_luck, do: player.bar, else: 0)}
   end
 
   # The colours the two players had in the most recent round where they

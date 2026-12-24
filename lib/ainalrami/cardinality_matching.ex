@@ -135,6 +135,61 @@ defmodule Ainalrami.CardinalityMatching do
   end
 
   @doc """
+  Every vertex that can be exposed in place of `root`: `match` covers all of the
+  graph `adj` (a tuple or a function, as in `augment_from/4`) but `root` and the
+  vertices in `dead`. Returns `{set, links}`, `root` in the set;
+  `expose/3` gives the matching that leaves one of them out.
+
+  With `wanted` the search ends once that vertex is in the set, and answers with
+  what it has reached by then: in a dense graph that is a few rows of it.
+  """
+  def exposed_instead(adj, match, root, dead, wanted \\ nil) do
+    {{:none, outer, p}, _adj} = do_search(adj, match, root, dead, nil, wanted)
+    {outer, p}
+  end
+
+  @doc """
+  `match` with more of the exposed vertices `roots` covered, as many as there can be,
+  and the searches that found no path, each as `exposed_instead/4` answers it.
+
+  What such a search has reached is in no augmenting path of any other root either,
+  now or after the next ones, so the others leave it out: together they go over the
+  graph once and not once each. Nothing is recorded for a proof.
+  """
+  def cover_more(adj, match, roots) do
+    {match, stuck, _seen} =
+      Enum.reduce(roots, {match, [], MapSet.new()}, fn root, {match, stuck, seen} ->
+        if is_map_key(match, root) do
+          {match, stuck, seen}
+        else
+          case search(adj, match, root, seen) do
+            {:path, to, p} ->
+              {augment(to, p, match), stuck, seen}
+
+            {:none, outer, p} ->
+              seen =
+                p |> Map.keys() |> Enum.reduce(MapSet.union(seen, outer), &MapSet.put(&2, &1))
+
+              {match, [{outer, p} | stuck], seen}
+          end
+        end
+      end)
+
+    {match, stuck}
+  end
+
+  @doc """
+  `match` with its exposed vertex `root` covered and `v` exposed instead, `v` in
+  the set `exposed_instead/4` answered and `links` what it answered with it.
+  """
+  def expose(match, v, links) do
+    case match do
+      %{^v => mate} -> augment(mate, links, Map.delete(match, v))
+      _ -> match
+    end
+  end
+
+  @doc """
   `{:ok, set}`: the vertices some maximum matching leaves exposed, when a
   maximum matching leaves exactly one vertex exposed; `:no` otherwise.
   """
@@ -307,7 +362,7 @@ defmodule Ainalrami.CardinalityMatching do
 
   # `search/5`, and the graph back: a `{:memo, build, rows}` graph with the
   # rows the search built added.
-  defp do_search(adj, match, root, dead, whole) do
+  defp do_search(adj, match, root, dead, whole, wanted \\ nil) do
     st = %{
       group: %{},
       gbase: %{},
@@ -317,7 +372,8 @@ defmodule Ainalrami.CardinalityMatching do
       match: match,
       root: root,
       dead: dead,
-      whole: whole
+      whole: whole,
+      wanted: wanted
     }
 
     bfs(:queue.from_list([root]), adj, st)
@@ -343,12 +399,16 @@ defmodule Ainalrami.CardinalityMatching do
             {found, adj}
 
           {:cont, queue, st} ->
-            if st.whole != nil and MapSet.size(st.used) == st.whole,
+            if enough?(st),
               do: {{:none, st.used, st.p}, adj},
               else: bfs(queue, adj, st)
         end
     end
   end
+
+  defp enough?(%{whole: nil, wanted: nil}), do: false
+  defp enough?(%{whole: nil, wanted: v, used: used}), do: MapSet.member?(used, v)
+  defp enough?(%{whole: whole, used: used}), do: MapSet.size(used) == whole
 
   defp neighbours({:memo, build, rows} = adj, v) do
     case rows do

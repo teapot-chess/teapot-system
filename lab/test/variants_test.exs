@@ -88,6 +88,13 @@ defmodule AinalramiLab.VariantsTest do
           "drop:C12",
           "float_memory=1",
           "float_memory=3",
+          "float_memory_all=after_c21",
+          "colour_memory=pair",
+          "float_memory_all=after_c21+colour_memory=both",
+          "float_memory_all=after_c21+colour_memory=both+bad_luck=on",
+          "float_memory_all=after_c21+colour_memory=both+bad_luck=on+c524=lower_white",
+          "opposition=on",
+          "float_memory_all=after_c21+colour_memory=both+bad_luck=on+c524=lower_white+opposition=on",
           "move:C14:before:C10",
           "c18=paired",
           "absolute_cd=2",
@@ -102,6 +109,54 @@ defmodule AinalramiLab.VariantsTest do
                  "seed #{seed} round #{rec.round}"
         end
       end
+    end
+  end
+
+  test "the engine pairs the Teapot system's rounds as the lab does" do
+    for {spec, options} <- [
+          {"float_memory_all=after_c21", [float_memory: :after_c21]},
+          {"colour_memory=pair", [colour_memory: :pair]},
+          {"colour_memory=opponents", [colour_memory: :opponents]},
+          {"float_memory_all=after_c21+colour_memory=both",
+           [float_memory: :after_c21, colour_memory: :both]},
+          {"bad_luck=on", [bad_luck: true]},
+          {"float_memory_all=after_c21+colour_memory=both+bad_luck=on",
+           [float_memory: :after_c21, colour_memory: :both, bad_luck: true]},
+          {"c524=lower_white", [colour_tie: :lower_white]},
+          {"opposition=on", [opposition: true]},
+          {"float_memory_all=after_c21+colour_memory=both+bad_luck=on+c524=lower_white+opposition=on",
+           [
+             float_memory: :after_c21,
+             colour_memory: :both,
+             bad_luck: true,
+             colour_tie: :lower_white,
+             opposition: true
+           ]},
+          {"float_memory_all=after_c21+colour_memory=both+bad_luck=on+c524=lower_white",
+           [
+             float_memory: :after_c21,
+             colour_memory: :both,
+             bad_luck: true,
+             colour_tie: :lower_white
+           ]}
+        ],
+        v = Variant.parse(spec),
+        t = %Tournament{players: 21, rounds: 7, absent: 0.05, forfeit: 0.05, late: 1},
+        seed <- 1..4,
+        rec <- Tournament.play(t, :hybrid, v, seed).rounds do
+      %{players: players, tournament: info} = Ainalrami.Trf.parse(rec.trf)
+
+      opts = [
+        expected_rounds: info[:number_of_rounds],
+        point_system: info[:point_system],
+        initial_colour: info[:initial_colour]
+      ]
+
+      {:ok, lab} = rec.result
+
+      assert Enum.sort(Ainalrami.Pairing.pair_next_round(players, options ++ opts)) ==
+               Enum.sort(lab.pairs ++ if(lab.bye, do: [{lab.bye, nil}], else: [])),
+             "#{spec}, seed #{seed}, round #{rec.round}"
     end
   end
 

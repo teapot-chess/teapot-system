@@ -320,6 +320,49 @@ defmodule AinalramiLab.Hybrid do
            end}
         ]
 
+      "RC" ->
+        [
+          {"RC", half_b * pos.round,
+           fn x, y, bb, _, _ ->
+             if(bb, do: pos.round - Rules.refused_again(pos, x, y, v), else: 0)
+           end}
+        ]
+
+      "BL" ->
+        most = 2 * pos.round
+        home = fn x -> if MapSet.member?(residents, x), do: p[x].bar, else: 0 end
+
+        [
+          {"BL", half_b * 4 * most,
+           fn x, y, bb, _, _ ->
+             up =
+               case cross.(x, y) do
+                 {_, lower} -> p[lower].bar
+                 nil -> 0
+               end
+
+             if bb,
+               do: home.(x) + home.(y) + 2 * most - up - Rules.refused_again(pos, x, y, v, :bar),
+               else: 0
+           end}
+        ]
+
+      "HV" ->
+        [
+          {"HV", half_b,
+           fn x, y, bb, _, _ -> if(bb, do: 1 - Rules.same_half(pos, x, y), else: 0) end}
+        ]
+
+      "OP" ->
+        most =
+          for(x <- b_list, y <- b_list, x < y, do: abs(Rules.opposition(pos, x, y)))
+          |> Enum.max(fn -> 0 end)
+
+        [
+          {"OP", half_b * 2 * most,
+           fn x, y, bb, _, _ -> if(bb, do: most - Rules.opposition(pos, x, y), else: 0) end}
+        ]
+
       c when c in ["C15", "C17", "C17@3"] ->
         back = back(c)
 

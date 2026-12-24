@@ -6,12 +6,16 @@ defmodule AinalramiVerify.TrfWriter do
 
   `history` is a list of rounds, oldest first; each round is a map
   `rank => {opponent | nil, colour :w | :b | nil, code}`.
+
+  `ratings: %{rank => rating}` writes other ratings than 2590, 2580 and so on; 0
+  is a player without one.
   """
 
   alias AinalramiVerify.Trf
 
   def write(n, history, rounds, opts \\ []) do
     initial = Keyword.get(opts, :initial_colour, :w)
+    ratings = Keyword.get(opts, :ratings) || Map.new(1..n, &{&1, 2600 - 10 * &1})
 
     header = [
       "012 ainalrami-verify exhaustive",
@@ -40,7 +44,7 @@ defmodule AinalramiVerify.TrfWriter do
             " " <>
             String.pad_trailing("P#{rank}", 33) <>
             " " <>
-            pad_l(2600 - 10 * rank, 4) <>
+            pad_l(Map.fetch!(ratings, rank), 4) <>
             " " <>
             "   " <>
             " " <>

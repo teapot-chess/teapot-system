@@ -9,7 +9,7 @@ alias Ainalrami.Pairing
 alias Teapot.Play
 
 [n, rounds, count] = Enum.map(System.argv(), &String.to_integer/1)
-rule = [float_memory: :after_c21]
+rule = [float_memory: :after_c21, colour_memory: :both, bad_luck: true, colour_tie: :lower_white, opposition: true]
 
 pairs_of = fn bracket ->
   bracket.pairs |> Enum.map(fn {a, b} -> Enum.sort([a, b]) end) |> Enum.sort()
@@ -27,9 +27,12 @@ results =
         dutch = Pairing.pair_next_round(players, opts)
         teapot = Pairing.pair_next_round(players, rule ++ opts)
 
-        if Enum.sort(dutch) == Enum.sort(teapot) do
-          :same_pairing
-        else
+        opponents = fn pairs -> Enum.sort(Enum.map(pairs, fn {a, b} -> Enum.sort([a, b]) end)) end
+
+        cond do
+          Enum.sort(dutch) == Enum.sort(teapot) -> :same_pairing
+          opponents.(dutch) == opponents.(teapot) -> :other_colours_only
+          true ->
           brackets =
             Enum.zip(
               Pairing.explain_round(players, dutch, opts),

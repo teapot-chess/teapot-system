@@ -1,7 +1,7 @@
 # Performance
 
-First ten thousand players (one round of a big open, timed at 1,000 to
-10,000), then where the certified shortcuts switch on, then the score variants
+First the Teapot system's own rules, then ten thousand players (one round of
+a big open, timed at 1,000 to 10,000), then where the certified shortcuts switch on, then the score variants
 (`Pairing.pair_variants/3`, the batch behind OpenPairings' next-round
 preview). Then the timing study, which measures
 all three engines on 3,000 random positions and is the figure to quote.
@@ -14,6 +14,130 @@ pairing past Gacrux on every benchmark file, and the large-field pass
 before it. The passes measure single benchmark positions, one per row;
 read their tables as before-and-after on those positions, not as a
 comparison of engines.
+
+## The Teapot system's rules (2026-12-24)
+
+The five rules of the [Teapot system](teapot-system.md) add criteria below FIDE's.
+The direct bracket has FIDE's criteria written into it, so it was switched off for
+them and every bracket went through the filters: about 40 solves of a graph with all
+its edges, on weights of 370 to 460 bits. A second round with 1,000 players took 83
+seconds.
+
+### What changed
+
+A bracket needs one solve, not forty (`direct_optimum/10` in
+`Ainalrami.Pairing`, `Ainalrami.OptimalMatchings`).
+
+* **One solve gives every best pairing.** The solver's prices show which pairs any
+  best pairing can use, mostly the pairs of one and a few that could swap. The
+  filters 4.2 to 4.8 then ask their questions of those few pairs.
+* **Few edges, checked against all.** The solver gets 24 pairs per player. One pass
+  over all the others with its prices shows whether one was missed; if so it is
+  added and the solver goes on. No miss is proof for the whole bracket. Which 24 is
+  decided by first solving half of the bracket the same way.
+* **Narrow weights.** Within a bracket most criteria are the same for every pair.
+  Only what differs goes into the weight: 40 to 120 bits, 300 at most.
+* **Many ties**, as with unrated players: one search per player answers which of
+  their possible opponents still fit, rather than one search each.
+
+Brackets of up to 12 use the older list of all best pairings, now with these rules
+too. Where the new step cannot decide, the filters do as before: of 8,800 brackets
+with 13 players or more that was one.
+
+### Results
+
+All five rules, M1 Pro, one core, rated players, ms per round:
+
+| players | | r2 | r3 | r4 | r5 | r6 | r7 | r8 | r9 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 60 | before | 22 | 8 | 12 | 8 | 23 | 13 | 8 | 13 |
+| | after | 2 | 2 | 2 | 1 | 4 | 3 | 3 | 3 |
+| 250 | before | 1,097 | 614 | 211 | 373 | 279 | 301 | 341 | 315 |
+| | after | 24 | 24 | 16 | 18 | 18 | 20 | 19 | 25 |
+| 500 | before | 3,768 | 932 | 955 | 1,569 | 1,167 | | | |
+| | after | 85 | 87 | 49 | 60 | 58 | | | |
+| 1,000 | before | 82,836 | 8,963 | 7,997 | 2,958 | 9,479 | 24,247 | 20,501 | 31,511 |
+| | after | 412 | 344 | 229 | 226 | 174 | 183 | 200 | 203 |
+
+Round 1 takes no time, before or after. Other ratings, 1,000 players, the slowest
+round: nobody rated 0.54 s, the lower half unrated 0.60 s, all ratings in steps of
+100 0.78 s. In 396 rounds of random tournaments with 900 to 1,001 players, absences,
+forfeits and byes the slowest took 0.55 s.
+
+FIDE Dutch takes the same time and does the same work as before.
+
+### How it was checked
+
+| check | amount | differences |
+|---|---:|---:|
+| all five rules, engine before against after, 5 to 1,000 players | 64,698 rounds | 0 |
+| other combinations of the rules, the same | 11,706 rounds | 0 |
+| FIDE Dutch, the same, 5 to 1,000 players | 8,290 rounds | 0 |
+| every shortcut's answer against the filters | 28,283 rounds | 0 |
+| engine against the lab's pairers, all five rules | 51,352 rounds | 0 |
+| the filters' questions on random graphs full of ties | 342,255 graphs | 0 |
+
+The rounds against the filters include 12,255 with forbidden pairs, acceleration or
+other point systems. With `AINALRAMI_DIRECT=check` a bracket of up to 12 also
+shows that the narrow weights put its pairings in the same order as the full ones:
+all of them up to 8 players, the best above that.
+
+Twenty mistakes were put in on purpose, one at a time. The tests notice eighteen. The
+other two change no answer: one leaves out something that follows from the rest, the
+other swaps a rule for one that picks the same players whenever two are exchanged.
+Three real mistakes turned up on the way. Tournaments showed one, the random graphs
+the other two.
+
+### The solver itself (later the same day)
+
+The solver took nine tenths of a large round. It now does less work for the same
+answer:
+
+* **It starts from good prices.** A small part of the bracket, one player in three, is
+  solved first and gives everybody a price. An auction step then pairs most players
+  before the exact solver starts, which only has to finish the job.
+* **Fewer pairs to start with**: 12 to 24 per player, by the size of the bracket. What
+  was missed is still found by the pass over all the others.
+* **Searches stop when they have their answer**, and an area without an answer is
+  searched once instead of once per player.
+* **Weights in a table** instead of lists, and choices that are made no longer rebuild
+  what is left.
+* **Brackets of up to 12** worked out all 10,395 ways to pair 12 players. The same
+  groups are left over again and again, so each is now worked out once.
+
+ms per round, the same positions as above:
+
+| players | | r2 | r3 | r4 | r5 | r6 | r7 | r8 | r9 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 60 | before | 2.6 | 2.2 | 2.9 | 1.9 | 4.3 | 3.2 | 3.6 | 3.5 |
+| | after | 2.3 | 2.0 | 2.0 | 1.8 | 2.5 | 2.5 | 2.6 | 3.3 |
+| 250 | before | 26 | 25 | 17 | 19 | 19 | 20 | 19 | 27 |
+| | after | 14 | 18 | 13 | 13 | 16 | 16 | 17 | 26 |
+| 500 | before | 84 | 87 | 49 | 61 | 59 | | | |
+| | after | 34 | 40 | 36 | 43 | 42 | | | |
+| 1,000 | before | 413 | 325 | 233 | 222 | 172 | 185 | 189 | 198 |
+| | after | 134 | 122 | 124 | 103 | 108 | 124 | 115 | 126 |
+
+Fifteen tournaments of 985 to 1,001 players and 9 rounds, with five kinds of ratings:
+the slowest round went from 0.75 to 0.24 s, a whole tournament from 1.8 to 1.1 s. A
+tournament of 60 players and 9 rounds went from 26 to 19 ms, with plain FIDE Dutch
+from 29 to 25 ms.
+
+| check | amount | differences |
+|---|---:|---:|
+| all five rules, before against after, 5 to 1,001 players | 66,242 rounds | 0 |
+| other combinations of the rules, the same | 11,706 rounds | 0 |
+| FIDE Dutch, the same, 5 to 996 players | 8,290 rounds | 0 |
+| every shortcut's answer against the filters | 107,879 rounds | 0 |
+| random graphs, before against after | 3,000 graphs | 0 |
+
+One mistake turned up on the way: a starting price could be lower than the exact
+solver allows, and it stopped halfway. The random graphs with few edges showed it, and
+there is a test for it now.
+
+### What is left
+
+No single step takes more than a few percent of the time any more.
 
 ## Ten thousand players (2026-11-08)
 

@@ -15,7 +15,8 @@ defmodule AinalramiLab.Rules do
   alias AinalramiVerify.Position
 
   @doc "The position as the variant sees it."
-  def position(%Position{} = pos, %Variant{absolute_cd: 1, streak: 2}), do: pos
+  def position(%Position{} = pos, %Variant{absolute_cd: 1, streak: 2} = v),
+    do: pos |> with_refusals(v) |> with_opposition(v)
 
   def position(%Position{} = pos, %Variant{} = v) do
     players =
@@ -23,7 +24,93 @@ defmodule AinalramiLab.Rules do
         {rank, %{p | pref: preference(p.cd, p.colours, v)}}
       end)
 
+    %{pos | players: players} |> with_refusals(v) |> with_opposition(v)
+  end
+
+  # The Teapot system's fifth rule. `off`: the rating less the average of all rated
+  # players, 0 without a rating. `faced`: the sum of that over the opponents met
+  # over the board. `upper?`: in the upper half of those in the pool on one score.
+  defp with_opposition(pos, %Variant{opposition: false}), do: pos
+
+  defp with_opposition(pos, _v) do
+    rated = for {_, %{rating: x}} <- pos.players, x != nil and x > 0, do: x
+    count = length(rated)
+    # Rounded to the nearest whole number, a half upwards.
+    average = if count == 0, do: 0, else: div(2 * Enum.sum(rated) + count, 2 * count)
+
+    off = fn rank ->
+      case pos.players[rank].rating do
+        x when is_integer(x) and x > 0 -> x - average
+        _ -> 0
+      end
+    end
+
+    upper? = fn rank ->
+      same = Enum.filter(pos.pool, &(pos.players[&1].score == pos.players[rank].score))
+      2 * (Enum.count(same, &(&1 < rank)) + 1) <= length(same)
+    end
+
+    players =
+      Map.new(pos.players, fn {rank, p} ->
+        faced = p.opponents |> Enum.map(off) |> Enum.sum()
+        {rank, Map.merge(p, %{off: off.(rank), faced: faced, upper?: upper?.(rank)})}
+      end)
+
     %{pos | players: players}
+  end
+
+  @doc "The Teapot system's HV for one pair: 1 when it stays inside one half of a score group."
+  def same_half(pos, a, b) do
+    {pa, pb} = {pos.players[a], pos.players[b]}
+    if pa.score == pb.score and pa.upper? == pb.upper?, do: 1, else: 0
+  end
+
+  @doc "Its OP for one pair: each player's opposition so far times the other's rating."
+  def opposition(pos, a, b) do
+    {pa, pb} = {pos.players[a], pos.players[b]}
+    pa.faced * pb.off + pb.faced * pa.off
+  end
+
+  defp with_refusals(pos, %Variant{colour_memory: nil, bad_luck: false}), do: pos
+
+  defp with_refusals(pos, v) do
+    players =
+      Map.new(pos.players, fn {rank, p} ->
+        refused = refusals(p.colours, v)
+        {rank, Map.merge(p, %{refused: refused, bar: refused + floats_played(pos, p)})}
+      end)
+
+    %{pos | players: players}
+  end
+
+  @doc "The Teapot system's bar: refusals, and floats in games that were played."
+  def bar(pos, rank) do
+    p = pos.players[rank]
+    refusals(p.colours, Variant.baseline()) + floats_played(pos, p)
+  end
+
+  defp floats_played(pos, p) do
+    games = pos.trf.players[p.rank].games
+    Enum.count(p.float, fn {round, _way} -> AinalramiVerify.Trf.played?(games[round].code) end)
+  end
+
+  @doc """
+  The Teapot system: how many of these games, oldest first, were played with
+  the other colour than the one due at the time.
+  """
+  def refusals(colours, v) do
+    {count, _, _} =
+      Enum.reduce(colours, {0, 0, []}, fn got, {count, cd, before} ->
+        count =
+          case preference(cd, before, v) do
+            {due, _} when due != got -> count + 1
+            _ -> count
+          end
+
+        {count, cd + if(got == :w, do: 1, else: -1), before ++ [got]}
+      end)
+
+    count
   end
 
   # 1.7.1-1.7.4, with the thresholds as parameters.
@@ -69,8 +156,8 @@ defmodule AinalramiLab.Rules do
   end
 
   @doc """
-  Article 5.2 under the variant: `{white, black, article}`. Only 5.2.5's
-  number depends on the variant.
+  Article 5.2 under the variant: `{white, black, article}`. What
+  depends on the variant: the Teapot system's rules, and 5.2.5's number.
   """
   def colours(pos, a, b, %Variant{} = v) do
     pa = pos.players[a]
@@ -96,8 +183,19 @@ defmodule AinalramiLab.Rules do
           do: white_if(a, b, ca, "5.2.2"),
           else: white_if(b, a, cb, "5.2.2")
 
+      v.colour_memory in [:pair, :both] and ca != nil and sa < 3 and pa.refused != pb.refused ->
+        {more, less} = if pa.refused > pb.refused, do: {a, b}, else: {b, a}
+        white_if(more, less, ca, "Teapot")
+
+      v.bad_luck and ca != nil and sa < 3 and pa.bar != pb.bar ->
+        {more, less} = if pa.bar > pb.bar, do: {a, b}, else: {b, a}
+        white_if(more, less, ca, "Teapot")
+
       (alt = alternate(pa.colours, pb.colours)) != nil ->
         if alt == :w, do: {b, a, "5.2.3"}, else: {a, b, "5.2.3"}
+
+      ca != nil and v.c524 == :lower_white ->
+        {lo, hi, "Teapot"}
 
       ca != nil ->
         white_if(hi, lo, ca, "5.2.4")
@@ -105,6 +203,21 @@ defmodule AinalramiLab.Rules do
       true ->
         white_if(hi, lo, c525_colour(pos, hi, v.c525), "5.2.5")
     end
+  end
+
+  @doc """
+  The Teapot system's RC for one pair, and with `:bar` its BL: how often whoever
+  is refused their colour here was refused before, or what is on their bar; 0
+  when nobody is.
+  """
+  def refused_again(pos, a, b, %Variant{} = v, what \\ :refused) do
+    {white, black, _} = colours(pos, a, b, v)
+
+    for {x, got} <- [{white, :w}, {black, :b}],
+        {due, _} <- [pos.players[x].pref],
+        due != got,
+        reduce: 0,
+        do: (sum -> sum + Map.fetch!(pos.players[x], what))
   end
 
   @doc "The colour 5.2.5 gives the higher-ranked player `hi` under a reading."

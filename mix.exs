@@ -26,7 +26,7 @@ defmodule Ainalrami.MixProject do
       releases: releases(),
       name: "Ainalrami",
       description:
-        "The Teapot system: FIDE Dutch pairings that remember every float. Built on Ainalrami.",
+        "The Teapot system: FIDE Dutch pairings that remember every float and refused colour. Built on Ainalrami.",
       source_url: @source_url,
       docs: [
         main: "readme",

@@ -16,6 +16,11 @@ defmodule AinalramiLab.Variant do
   | `absolute_cd=N` | 1.7.1: a preference is absolute when \\|CD\\| > N (text: 1) |
   | `streak=N` | 1.7.1: absolute after the same colour N times running (text: 2) |
   | `float_memory=N` | rounds of float history C14-C21 look back on: 1, 2 (text) or 3 |
+  | `float_memory_all=before_c14\\|after_c17\\|after_c21` | the Teapot system's first rule: FD and FU, at that place |
+  | `colour_memory=pair\\|opponents\\|both` | its second: refused colours count in 5.2 (`pair`), as RC at the end of the order (`opponents`), or both |
+  | `bad_luck=on` | its third: BL at the end of the order, and the bar in 5.2 after the refusals |
+  | `c524=higher\\|lower_white` | its fourth: with nothing else to tell them apart the higher-ranked player gets the colour they are due (the text), or the lower-ranked one gets White |
+  | `opposition=on` | its fifth: HV and OP at the end of the order, upper halves against lower ones and strong opponents so far against weak ones now |
   | `c525=arrival\\|tpn\\|initial` | 5.2.5's number: the arrival numbering (the SPP's 2026-08-27 reading, the baseline), the TPN, or no parity at all (the higher-ranked player always takes the initial colour) |
   | `c18=limbo\\|paired` | [C18]/[C20]: count an MDP left in the Limbo (the baseline reading) or only MDPs paired here |
   | `c13=strong_or_absolute\\|strong_only` | [C13]: which denied preferences count |
@@ -32,12 +37,22 @@ defmodule AinalramiLab.Variant do
   @memory2 ~w(C16 C17 C20 C21)
   # The Teapot system's: floats of the whole tournament.
   @memory_all ~w(FD FU)
+  # And its colours refused in the whole tournament.
+  @memory_colours ~w(RC)
+  # And all of it together.
+  @bar ~w(BL)
+  # Halves, and the ratings of the opponents so far.
+  @opposition ~w(HV OP)
 
   defstruct name: "baseline",
             order: @quality,
             absolute_cd: 1,
             streak: 2,
             float_memory: 2,
+            colour_memory: nil,
+            bad_luck: false,
+            opposition: false,
+            c524: :higher,
             c525: :arrival,
             c18: :limbo,
             c13: :strong_or_absolute,
@@ -47,7 +62,9 @@ defmodule AinalramiLab.Variant do
   @type t :: %__MODULE__{}
 
   def quality_criteria, do: @quality
-  def all_criteria, do: @quality ++ @memory3 ++ @memory_all
+
+  def all_criteria,
+    do: @quality ++ @memory3 ++ @memory_all ++ @memory_colours ++ @bar ++ @opposition
 
   def baseline, do: %__MODULE__{}
 
@@ -141,6 +158,23 @@ defmodule AinalramiLab.Variant do
     %{v | order: before ++ @memory_all ++ rest}
   end
 
+  defp param("colour_memory", value, v) do
+    on = choice!(value, ~w(pair opponents both))
+    order = v.order -- @memory_colours
+    %{v | colour_memory: on, order: if(on == :pair, do: order, else: order ++ @memory_colours)}
+  end
+
+  defp param("bad_luck", value, v) do
+    :on = choice!(value, ~w(on))
+    %{v | bad_luck: true, order: (v.order -- @bar) ++ @bar}
+  end
+
+  defp param("opposition", value, v) do
+    :on = choice!(value, ~w(on))
+    %{v | opposition: true, order: (v.order -- @opposition) ++ @opposition}
+  end
+
+  defp param("c524", value, v), do: %{v | c524: choice!(value, ~w(higher lower_white))}
   defp param("c525", value, v), do: %{v | c525: choice!(value, ~w(arrival tpn initial))}
   defp param("c18", value, v), do: %{v | c18: choice!(value, ~w(limbo paired))}
   defp param("c13", value, v), do: %{v | c13: choice!(value, ~w(strong_or_absolute strong_only))}
@@ -190,7 +224,20 @@ defmodule AinalramiLab.Variant do
       end
 
     params =
-      for k <- [:absolute_cd, :streak, :float_memory, :c525, :c18, :c13, :c3, :rematches],
+      for k <- [
+            :absolute_cd,
+            :streak,
+            :float_memory,
+            :colour_memory,
+            :bad_luck,
+            :opposition,
+            :c524,
+            :c525,
+            :c18,
+            :c13,
+            :c3,
+            :rematches
+          ],
           Map.fetch!(v, k) != Map.fetch!(b, k),
           do: "#{k}=#{Map.fetch!(v, k)}"
 
