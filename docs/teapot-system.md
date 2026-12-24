@@ -121,7 +121,9 @@ out of three the ratings were in no order at all and one player in seven had non
 | 11 to 27 | the lab's matcher | 33,248 | 0 |
 | 29 to 61 | the lab's matcher | 5,490 | 0 |
 
-The rules were also compared one by one, again without a difference.
+The rules were also compared one by one, again without a difference. So were rounds
+with pairs an organiser keeps apart, which no FIDE rule knows: 32,899 with 5 to 27
+players, of which those pairs changed 4,121 (`teapot/forbidden.exs`).
 
 And not only on a sample: for 5, 6, 7 and 8 players and four rounds, every tournament
 that wins, draws and losses can give, 579,784 positions, was paired by the engine and

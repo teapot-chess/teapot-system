@@ -1,0 +1,3 @@
+%{
+  "ainalrami": {:git, "https://github.com/teapot-chess/Ainalrami.git", "8005d91a2f22861389164f90a53b8c5d661458cf", [tag: "v0.62.0"]},
+}

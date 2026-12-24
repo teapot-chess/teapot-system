@@ -96,6 +96,8 @@ Ainalrami.Pairing.bad_luck(players)
   `lower_white_test.exs` and `opposition_test.exs` in `test/ainalrami/`: rounds where they matter
 * `lab/`: the same rules written a second time, and in `lab/teapot/` the scripts
   behind the numbers above
+* [`teapot/`](teapot/README.md): the system as a package with names of its own, to use
+  next to Ainalrami in one program
 
 Everything else about the engine is in Ainalrami's own README.
 
