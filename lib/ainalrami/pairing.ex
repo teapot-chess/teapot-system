@@ -6103,13 +6103,19 @@ defmodule Ainalrami.Pairing do
       end)
     end
 
-    optimum = direct_optimum(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?, stuck?)
+    optimum =
+      try do
+        direct_optimum(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?, stuck?)
+      catch
+        # Left to the filters; the list's answer is held to those all the same.
+        :throw, {:direct_abort, reason} -> {:left, reason}
+      end
 
-    if optimum != small,
-      do:
-        raise("the best matchings differ from the list: #{inspect(optimum)} vs #{inspect(small)}")
-
-    cert_count(ctx, :direct_optimum_held)
+    cond do
+      match?({:left, _}, optimum) -> cert_count(ctx, {:direct_optimum_left, elem(optimum, 1)})
+      optimum == small -> cert_count(ctx, :direct_optimum_held)
+      true -> raise("the best matchings differ from the list: #{inspect({optimum, small})}")
+    end
   end
 
   @doc false
