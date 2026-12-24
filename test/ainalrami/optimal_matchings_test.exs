@@ -159,14 +159,29 @@ defmodule Ainalrami.OptimalMatchingsTest do
   end
 
   test "a graph too large for all its edges at once: as heavy as the matcher's own" do
-    for seed <- 1..12, n <- [60, 90] do
+    # Random weights, and weights like the opposition's, a product of either end's
+    # numbers: there the edges tried first leave out many that matter.
+    product = fn seed, n ->
+      [a, b] =
+        for key <- [:a, :b] do
+          List.to_tuple(for i <- 0..(n - 1), do: :erlang.phash2({seed, key, i}, 200))
+        end
+
+      for i <- 0..(n - 1) do
+        for j <- (i + 1)..(n - 1)//1, :erlang.phash2({seed, i, j}, 8) > 0 do
+          {j, 100_000 - elem(a, i) * elem(b, j) - elem(b, i) * elem(a, j)}
+        end
+      end
+    end
+
+    for seed <- 1..12, n <- [60, 90, 130] do
       rows =
-        graph(
-          seed,
-          n,
-          if(rem(seed, 2) == 0, do: 100, else: 40),
-          Enum.at([3, 500, 100_000], rem(seed, 3))
-        )
+        if rem(seed, 4) == 0 do
+          product.(seed, n)
+        else
+          share = if rem(seed, 2) == 0, do: 100, else: 40
+          graph(seed, n, share, Enum.at([3, 500, 100_000], rem(seed, 3)))
+        end
 
       weights = weights(rows)
       {:ok, %{mate: mate, tight: tight}} = OptimalMatchings.solve(n, rows)

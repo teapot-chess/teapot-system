@@ -151,13 +151,53 @@ defmodule Ainalrami.DirectBracketTest do
     # them left and S1 not wholly against S2; none by the walk.
     assert Map.get(stats, :direct_optimum_ok, 0) > 300
     assert Map.get(stats, :direct_optimum_exchanges, 0) > 0
-    assert Map.get(stats, :direct_small_ok, 0) > 0
+    assert Map.get(stats, :direct_optimum_held, 0) > 2_000
     assert Map.get(stats, :direct_ok, 0) == 0
 
     for kind <- [:last, :even, :odd, :odd_bye_group, :even_odd_field, :odd_zero_group, :empty] do
       assert Map.get(stats, {:direct_field_checked, kind}, 0) > 0,
              "no #{kind} bracket was answered directly: #{inspect(stats)}"
     end
+  end
+
+  # Real brackets seldom leave the later filters a choice. Graphs with one or two
+  # different weights and holes in them do: exchanges between S1 and S2, several ways
+  # to make them, several partners afterwards.
+  test "the filters end on the same matching from the list and from the best matchings" do
+    answers =
+      for seed <- 1..6_000 do
+        draw = fn key, range -> :erlang.phash2({seed, key}, range) end
+        nsgb = 4 + draw.(:size, 7)
+        sgb = max(0, draw.(:mdps, 6) - 2)
+        n = nsgb + rem(nsgb, 2)
+        share = Enum.at([50, 65, 85], draw.(:share, 3))
+
+        rows =
+          for i <- 0..(n - 1) do
+            for j <- max(i + 1, sgb)..(n - 1)//1, draw.({i, j}, 100) < share do
+              {j, if(j == nsgb, do: 1, else: draw.({:weight, i, j}, 1 + rem(seed, 2)))}
+            end
+          end
+
+        case Pairing.filters_two_ways(rows, sgb, nsgb) do
+          nil ->
+            :none
+
+          {:aborted, _} ->
+            :aborted
+
+          # An MDP that can also be the one floated is left to the filters.
+          {_, :aborted} ->
+            assert sgb > 0 and rem(nsgb, 2) == 1
+            :mdp_may_float
+
+          {stages, choice} ->
+            assert choice == stages, "seed #{seed}: #{inspect(rows)}"
+            :same
+        end
+      end
+
+    assert Enum.count(answers, &(&1 == :same)) > 3_000
   end
 
   # The pruned walk (`Ainalrami.Pairing`'s "The pruned walk") takes over

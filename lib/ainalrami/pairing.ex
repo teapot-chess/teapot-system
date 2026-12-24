@@ -4967,7 +4967,26 @@ defmodule Ainalrami.Pairing do
         cond do
           wl <= @direct_small_max ->
             weights = small_weights(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?)
-            {:ok, direct_small(arr, weights, wl, m, sgb, nsgb, wsgb, ctx, pool, :all, stuck?)}
+            small = direct_small(arr, weights, wl, m, sgb, nsgb, wsgb, ctx, pool, :all, stuck?)
+
+            if own_rungs?(ctx) and env_flag(ctx, "AINALRAMI_DIRECT") == "check",
+              do:
+                hold_optimum(
+                  small,
+                  weights,
+                  arr,
+                  m,
+                  sgb,
+                  nsgb,
+                  wsgb,
+                  ctx,
+                  single_bye?,
+                  pool,
+                  last?,
+                  stuck?
+                )
+
+            {:ok, small}
 
           own_rungs?(ctx) ->
             {:ok, direct_optimum(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?, stuck?)}
@@ -6038,15 +6057,100 @@ defmodule Ainalrami.Pairing do
     result
   end
 
-  defp best_choice(choice, sgb, nsgb, ctx) do
-    # Filters 4.2-4.3.
-    choice =
-      Enum.reduce(0..(sgb - 1)//1, choice, fn mdp, choice ->
-        case choice.near do
-          %{^mdp => %{^nsgb => _}} -> throw({:direct_abort, :mdp_may_float})
-          _ -> OptimalMatchings.settle(choice, mdp)
-        end
+  # A small bracket is answered from the list of its best matchings. With
+  # AINALRAMI_DIRECT=check it also shows what the larger ones rest on: that the
+  # narrow weights are there for the same edges and put ALL perfect matchings in the
+  # same order, not only the best one first, and that the answer is the same.
+  defp hold_optimum(
+         small,
+         weights,
+         arr,
+         m,
+         sgb,
+         nsgb,
+         wsgb,
+         ctx,
+         single_bye?,
+         pool,
+         last?,
+         stuck?
+       ) do
+    wl = local_graph_length(nsgb)
+    rows = narrow_rows(arr, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?)
+
+    wide =
+      for i <- 0..(wl - 1)//1, j <- (i + 1)..(wl - 1)//1, get_w(weights, i, j) != 0, do: {i, j}
+
+    narrow = for {row, i} <- Enum.with_index(rows), {j, w} <- row, into: %{}, do: {{i, j}, w}
+
+    if wide != Enum.sort(Map.keys(narrow)),
+      do: raise("the best matchings: the narrow weights have other edges")
+
+    if wl <= 8 do
+      bare = List.to_tuple(for row <- rows, do: Enum.map(row, fn {j, _} -> {j, 0} end))
+      {_, matchings} = enumerate_optima(Bitwise.bsl(1, wl) - 1, bare, [], 0, {nil, []})
+
+      matchings
+      |> Enum.map(fn pairs ->
+        {Enum.sum(for {i, j} <- pairs, do: get_w(weights, i, j)),
+         Enum.sum(for pair <- pairs, do: Map.fetch!(narrow, pair))}
       end)
+      |> Enum.sort()
+      |> Enum.chunk_every(2, 1, :discard)
+      |> Enum.each(fn [{wide_a, narrow_a}, {wide_b, narrow_b}] ->
+        if wide_a < wide_b != narrow_a < narrow_b or (wide_a == wide_b and narrow_a != narrow_b),
+          do: raise("the best matchings: the narrow weights order the matchings otherwise")
+      end)
+    end
+
+    optimum = direct_optimum(arr, m, sgb, nsgb, wsgb, ctx, single_bye?, pool, last?, stuck?)
+
+    if optimum != small,
+      do:
+        raise("the best matchings differ from the list: #{inspect(optimum)} vs #{inspect(small)}")
+
+    cert_count(ctx, :direct_optimum_held)
+  end
+
+  @doc false
+  # For the tests: what the filters choose among the best perfect matchings of any
+  # graph (`rows` as `OptimalMatchings.solve/2` takes them, `sgb` MDPs first, the
+  # stand-in, if any, at `nsgb`), from the list of them and by `best_choice/4`. Each a
+  # tuple with every vertex's partner, or `:aborted` where that way leaves the
+  # bracket to the filters.
+  def filters_two_ways(rows, sgb, nsgb) do
+    n = length(rows)
+    ctx = %{bands: %{count_span: nsgb + 1}, env: env_flags()}
+    arr = List.to_tuple(for i <- 0..(nsgb - 1)//1, do: %{points: if(i < sgb, do: 1.0, else: 0.0)})
+    {_, optima} = enumerate_optima(Bitwise.bsl(1, n) - 1, List.to_tuple(rows), [], 0, {nil, []})
+
+    or_aborted = fn fun ->
+      try do
+        fun.()
+      catch
+        :throw, {:direct_abort, _} -> :aborted
+      end
+    end
+
+    if optima != [] do
+      {or_aborted.(fn ->
+         optima |> Enum.map(&partner_tuple(&1, n)) |> small_stages(arr, sgb, nsgb, ctx)
+       end),
+       or_aborted.(fn ->
+         {:ok, choice} = OptimalMatchings.open(n, rows)
+         mate = best_choice(choice, sgb, nsgb, ctx).mate
+         List.to_tuple(for v <- 0..(n - 1)//1, do: Map.fetch!(mate, v))
+       end)}
+    end
+  end
+
+  defp best_choice(choice, sgb, nsgb, ctx) do
+    # Filter 4.2, asked of every MDP before 4.3 settles the first.
+    may_float? = fn mdp -> match?(%{^mdp => %{^nsgb => _}}, choice.near) end
+    if Enum.any?(0..(sgb - 1)//1, may_float?), do: throw({:direct_abort, :mdp_may_float})
+
+    # Filter 4.3.
+    choice = Enum.reduce(0..(sgb - 1)//1, choice, &OptimalMatchings.settle(&2, &1))
 
     # Filter 4.4.
     taken = for v <- 0..(sgb - 1)//1, into: %{}, do: {Map.fetch!(choice.mate, v), true}
