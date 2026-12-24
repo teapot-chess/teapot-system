@@ -27,6 +27,17 @@ ignored: the rules say nothing about them.
 Qualification Commission first (C.04.2, 1.2). The rules to send along are in
 [docs/teapot-rules.md](../docs/teapot-rules.md).
 
+## The version
+
+0.5.0: five rules, all frozen. The number is Teapot's own and says which rules
+paired a round. It does not follow Ainalrami's, which goes up for reasons that have
+nothing to do with these five, and an application may run this package on another
+Ainalrami than the one named above.
+
+1.0.0 waits for the last lines of
+[When is it done?](../docs/teapot-system.md#when-is-it-done): a real tournament, and
+somebody else who programs it from the rules.
+
 ## Where the code comes from
 
 `lib/teapot/` is written by `sync.exs`: it takes the files of `../lib/ainalrami` that
