@@ -1,7 +1,8 @@
 defmodule Teapot.MixProject do
   use Mix.Project
 
-  @version "0.1.0"
+  # Teapot's own number, not Ainalrami's: see "The version" in README.md.
+  @version "0.5.0"
   @source_url "https://github.com/teapot-chess/teapot-system"
 
   def project do
