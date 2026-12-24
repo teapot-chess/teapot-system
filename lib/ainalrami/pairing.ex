@@ -5656,17 +5656,15 @@ defmodule Ainalrami.Pairing do
         end
       )
 
-    full = Bitwise.bsl(1, wl) - 1
-
     optima =
       case listing do
         :all ->
-          enumerate_optima(full, adj, [], 0, {nil, []})
+          enumerate_optima(wl, adj)
 
         :bounded ->
           {best, list, _left} =
             enumerate_bounded(
-              full,
+              Bitwise.bsl(1, wl) - 1,
               adj,
               heaviest_edges(weights, wl),
               [],
@@ -5773,41 +5771,89 @@ defmodule Ainalrami.Pairing do
     end)
   end
 
-  # Every perfect matching of the graph on the vertices in `mask`, keeping
-  # the heaviest: `{weight, [pairs]}`.
-  defp enumerate_optima(0, _adj, pairs, w, {best, list}) do
-    cond do
-      best == nil or w > best -> {w, [pairs]}
-      w == best -> {best, [pairs | list]}
-      true -> {best, list}
+  # Every heaviest perfect matching of a graph of `n` vertices, `{weight, [pairs]}`, or
+  # `{nil, []}` without a perfect one. `adj` has every vertex's edges to higher ones,
+  # `{vertex, weight}`. The lowest vertex left is always the next to get a partner, so
+  # the same vertices are left over again and again (12 vertices have 10,395 perfect
+  # matchings, but few sets of leftovers): `heaviest_rest/4` works out once what each
+  # set can weigh, and the list follows only the choices that reach it.
+  defp enumerate_optima(n, adj) do
+    full = Bitwise.bsl(1, n) - 1
+
+    case heaviest_rest(full, 0, adj, %{0 => 0}) do
+      {nil, _known} -> {nil, []}
+      {best, known} -> {best, list_optima(full, 0, adj, known, [], [])}
     end
   end
 
-  defp enumerate_optima(mask, adj, pairs, w, acc) do
-    u = lowest_bit(mask, 0)
+  # What the vertices in `mask`, none below `from`, weigh at most when all are paired
+  # (`nil`: they cannot be), and what is known of every set seen on the way.
+  defp heaviest_rest(mask, from, adj, known) do
+    case known do
+      %{^mask => weight} ->
+        {weight, known}
+
+      _ ->
+        u = lowest_bit(mask, from)
+        rest = Bitwise.bxor(mask, Bitwise.bsl(1, u))
+        {weight, known} = heaviest_choice(elem(adj, u), rest, u + 1, adj, nil, known)
+        {weight, Map.put(known, mask, weight)}
+    end
+  end
+
+  defp heaviest_choice([], _rest, _from, _adj, best, known), do: {best, known}
+
+  defp heaviest_choice([{v, w} | edges], rest, from, adj, best, known) do
+    bit = Bitwise.bsl(1, v)
+
+    if Bitwise.band(rest, bit) == 0 do
+      heaviest_choice(edges, rest, from, adj, best, known)
+    else
+      {weight, known} = heaviest_rest(Bitwise.bxor(rest, bit), from, adj, known)
+
+      best =
+        if weight != nil and (best == nil or w + weight > best), do: w + weight, else: best
+
+      heaviest_choice(edges, rest, from, adj, best, known)
+    end
+  end
+
+  defp list_optima(0, _from, _adj, _known, pairs, list), do: [pairs | list]
+
+  defp list_optima(mask, from, adj, known, pairs, list) do
+    best = Map.fetch!(known, mask)
+    u = lowest_bit(mask, from)
     rest = Bitwise.bxor(mask, Bitwise.bsl(1, u))
 
-    Enum.reduce(elem(adj, u), acc, fn {v, wv}, acc ->
-      bit_v = Bitwise.bsl(1, v)
+    Enum.reduce(elem(adj, u), list, fn {v, w}, list ->
+      bit = Bitwise.bsl(1, v)
 
-      if Bitwise.band(rest, bit_v) != 0,
-        do: enumerate_optima(Bitwise.bxor(rest, bit_v), adj, [{u, v} | pairs], w + wv, acc),
-        else: acc
+      with true <- Bitwise.band(rest, bit) != 0,
+           left = Bitwise.bxor(rest, bit),
+           weight when weight != nil <- Map.fetch!(known, left),
+           true <- w + weight == best do
+        list_optima(left, u + 1, adj, known, [{u, v} | pairs], list)
+      else
+        _ -> list
+      end
     end)
   end
 
-  # `enumerate_optima/5` less the partial matchings that cannot reach the
+  # `enumerate_optima/2` less the partial matchings that cannot reach the
   # heaviest weight found so far: a perfect matching of the vertices left
   # weighs at most half the sum of their heaviest edges (`top`, doubled
   # below to stay in integers), and a branch whose bound falls short of the
   # best cannot hold an optimum. Ties are kept, so the optima listed are
-  # exactly `enumerate_optima/5`'s.
+  # exactly `enumerate_optima/2`'s.
   #
   # The accumulator carries the steps left (`@small_fallback_nodes` to
   # start with) as its third element.
   defp enumerate_bounded(0, _adj, _top, pairs, w, {best, list, left}) do
-    {best, list} = enumerate_optima(0, nil, pairs, w, {best, list})
-    {best, list, left}
+    cond do
+      best == nil or w > best -> {w, [pairs], left}
+      w == best -> {best, [pairs | list], left}
+      true -> {best, list, left}
+    end
   end
 
   defp enumerate_bounded(mask, adj, top, pairs, w, {best, list, left}) do
@@ -5851,8 +5897,9 @@ defmodule Ainalrami.Pairing do
     end)
   end
 
+  # The lowest vertex in `mask`, looked for from `i` up.
   defp lowest_bit(mask, i) do
-    if Bitwise.band(mask, 1) == 1, do: i, else: lowest_bit(Bitwise.bsr(mask, 1), i + 1)
+    if Bitwise.band(Bitwise.bsr(mask, i), 1) == 1, do: i, else: lowest_bit(mask, i + 1)
   end
 
   defp partner_tuple(pairs, wl) do
@@ -6034,7 +6081,7 @@ defmodule Ainalrami.Pairing do
   #   * 4.4: the rest of the residents and their halves follow;
   #   * 4.5-4.7: if some matching left has S1 against S2, that is the fewest
   #     exchanges there can be - none - and only such matchings stay
-  #     (`OptimalMatchings.only/2`). Otherwise the three filters are one sum over
+  #     (`OptimalMatchings.across/2`). Otherwise the three filters are one sum over
   #     the pairs (`exchange_order/3`) and the matchings with the largest stay
   #     (`OptimalMatchings.prefer/2`);
   #   * 4.8: each paired-down player in rank order takes the best-ranked partner
@@ -6088,7 +6135,7 @@ defmodule Ainalrami.Pairing do
 
     if wl <= 8 do
       bare = List.to_tuple(for row <- rows, do: Enum.map(row, fn {j, _} -> {j, 0} end))
-      {_, matchings} = enumerate_optima(Bitwise.bsl(1, wl) - 1, bare, [], 0, {nil, []})
+      {_, matchings} = enumerate_optima(wl, bare)
 
       matchings
       |> Enum.map(fn pairs ->
@@ -6128,7 +6175,7 @@ defmodule Ainalrami.Pairing do
     n = length(rows)
     ctx = %{bands: %{count_span: nsgb + 1}, env: env_flags()}
     arr = List.to_tuple(for i <- 0..(nsgb - 1)//1, do: %{points: if(i < sgb, do: 1.0, else: 0.0)})
-    {_, optima} = enumerate_optima(Bitwise.bsl(1, n) - 1, List.to_tuple(rows), [], 0, {nil, []})
+    {_, optima} = enumerate_optima(n, List.to_tuple(rows))
 
     or_aborted = fn fun ->
       try do
@@ -6152,11 +6199,14 @@ defmodule Ainalrami.Pairing do
 
   defp best_choice(choice, sgb, nsgb, ctx) do
     # Filter 4.2, asked of every MDP before 4.3 settles the first.
-    may_float? = fn mdp -> match?(%{^mdp => %{^nsgb => _}}, choice.near) end
-    if Enum.any?(0..(sgb - 1)//1, may_float?), do: throw({:direct_abort, :mdp_may_float})
+    if Enum.any?(0..(sgb - 1)//1, &OptimalMatchings.open?(choice, &1, nsgb)),
+      do: throw({:direct_abort, :mdp_may_float})
 
     # Filter 4.3.
-    choice = Enum.reduce(0..(sgb - 1)//1, choice, &OptimalMatchings.settle(&2, &1))
+    choice =
+      0..(sgb - 1)//1
+      |> Enum.reduce(choice, &OptimalMatchings.settle(&2, &1))
+      |> OptimalMatchings.strip()
 
     # Filter 4.4.
     taken = for v <- 0..(sgb - 1)//1, into: %{}, do: {Map.fetch!(choice.mate, v), true}
@@ -6165,14 +6215,15 @@ defmodule Ainalrami.Pairing do
     rp = Enum.count(remainder, &(Map.fetch!(choice.mate, &1) < &1))
     first? = fn v -> Map.fetch!(index, v) < rp end
 
-    # Filters 4.5-4.7. A pair with the stand-in has the member first.
+    # Filters 4.5-4.7. The stand-in plays somebody of S2, as those of S1 do.
     choice =
       if choice.near == %{} do
         choice
       else
-        case OptimalMatchings.only(choice, fn a, b ->
-               if(b == nsgb, do: not first?.(a), else: first?.(a) and not first?.(b))
-             end) do
+        first =
+          List.to_tuple(for v <- 0..nsgb, do: v == nsgb or (is_map_key(index, v) and first?.(v)))
+
+        case OptimalMatchings.across(choice, first) do
           {:ok, choice} ->
             choice
 
@@ -6224,7 +6275,7 @@ defmodule Ainalrami.Pairing do
   # every edge of a kind says nothing here, another may count from its least
   # value, and its radix need not be larger than what `pairs` edges can add up
   # to. The field's own weights are wide enough for any bracket of the round: with
-  # all five rules 370 to 460 bits in a field of 1,000, against 40 to 120 here.
+  # all five rules 370 to 460 bits in a field of 1,000, against 40 to 120 here, 300 at most.
   #
   # A rung is read off the ladder itself, but not for every edge: apart from HV
   # and OP, which are worked out per pair, all of them are functions of what

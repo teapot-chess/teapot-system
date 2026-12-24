@@ -326,6 +326,14 @@ defmodule Ainalrami.WeightedMatching do
   end
 
   @doc """
+  `new/3` with `:adjacency` and `:max_weight`, then `install/3`, without working
+  out the starting solution that `install/3` would replace. `dual` holds every
+  vertex.
+  """
+  def installed(n, rows, max_weight, mate, dual),
+    do: fresh(n, 1, 2 * max_weight, rows, dual, mate)
+
+  @doc """
   The same state with every weight multiplied by `k`: weights, every dual
   and the ceiling scaled, nothing else. Feasibility, tightness and fullness
   are all linear, so it stays a valid (and, if it was, optimal) state.
@@ -510,8 +518,12 @@ defmodule Ainalrami.WeightedMatching do
         w -> 2 * div(w, gcd)
       end
 
-    vertices = 0..(n - 1)//1
     dual = starting_duals(n, rows, given)
+    fresh(n, gcd, ceiling, rows, dual, greedy_pairs(n, rows, dual))
+  end
+
+  defp fresh(n, gcd, ceiling, rows, dual, mate) do
+    vertices = 0..(n - 1)//1
 
     %{
       n: n,
@@ -519,7 +531,7 @@ defmodule Ainalrami.WeightedMatching do
       max_w: ceiling,
       weight: rows,
       dual: dual,
-      mate: greedy_pairs(n, rows, dual),
+      mate: mate,
       # The top-level blossom holding each vertex (the vertex itself when
       # it is in none). Blossoms are numbered from `n` up and never reused.
       in_blossom: Map.new(vertices, &{&1, &1}),

@@ -45,9 +45,11 @@ defmodule Ainalrami.OptimalMatchingsTest do
     Enum.filter(matchings, &(total(&1, weights) == top))
   end
 
-  # The matchings a choice still holds, by brute force over its undecided part.
+  # The matchings a choice still holds, by brute force over its undecided part. A row
+  # may still name a vertex that is decided.
   defp left(%{near: near, mate: mate}) do
-    weights = for {i, row} <- near, {j, w} <- row, i < j, into: %{}, do: {{i, j}, w}
+    weights =
+      for {i, row} <- near, {j, w} <- row, i < j, is_map_key(near, j), into: %{}, do: {{i, j}, w}
 
     near
     |> Map.keys()
@@ -120,11 +122,11 @@ defmodule Ainalrami.OptimalMatchingsTest do
           {best, choice}
         end)
 
-      assert choice.near == %{}
+      assert OptimalMatchings.strip(choice).near == %{}
     end
   end
 
-  test "keeping only some pairs, and preferring a value per pair" do
+  test "keeping only the pairs across, and preferring a value per pair" do
     answers =
       for {seed, n, rows} <- cases(),
           weights = weights(rows),
@@ -143,16 +145,16 @@ defmodule Ainalrami.OptimalMatchingsTest do
                  best |> Enum.filter(&(sum.(&1) == top)) |> MapSet.new(),
                "seed #{seed}"
 
-        keep? = fn i, j -> value.(i, j) > 0 end
+        side = List.to_tuple(for i <- 0..(n - 1), do: :erlang.phash2({seed, :side, i}, 2) == 0)
 
         kept =
           Enum.filter(best, fn matching ->
             Enum.all?(matching, fn {i, j} ->
-              i > j or not is_map_key(choice.near, i) or keep?.(i, j)
+              not is_map_key(choice.near, i) or elem(side, i) != elem(side, j)
             end)
           end)
 
-        case OptimalMatchings.only(choice, keep?) do
+        case OptimalMatchings.across(choice, side) do
           {:ok, choice} ->
             assert left(choice) == MapSet.new(kept), "seed #{seed}"
             :some
@@ -166,6 +168,38 @@ defmodule Ainalrami.OptimalMatchingsTest do
     counts = Enum.frequencies(answers)
     assert counts[:some] > 50 and counts[:none] > 50
     assert Map.get(counts, :missed, 0) < 10
+  end
+
+  # The solver starts from prices worked out on part of the graph; too low a price for a
+  # vertex outside that part stops the matcher halfway. Graphs with few edges and with
+  # weights that hardly differ are where that happened.
+  test "starting from part of the graph, whatever the weights look like" do
+    outcomes =
+      for seed <- 1..240 do
+        draw = fn key, range -> :erlang.phash2({seed, key}, range) end
+        n = 2 * (21 + draw.(:n, 40))
+        kinds = Enum.at([1, 3, 40, 1_000_000], draw.(:kinds, 4))
+        rows = graph(seed, n, Enum.at([100, 60, 25, 8, 4], rem(seed, 5)), kinds)
+        weights = weights(rows)
+
+        # A perfect matching first, then the weight.
+        raised = for {{i, j}, w} <- weights, do: {i, j, w + kinds * n}
+        reference = WeightedMatching.solve(n, raised)
+
+        case OptimalMatchings.open(n, rows) do
+          :none ->
+            assert map_size(reference) < n, "seed #{seed}"
+            :none
+
+          {:ok, %{mate: mate}} ->
+            assert map_size(mate) == n
+            assert total(mate, weights) == total(reference, weights), "seed #{seed}"
+            :some
+        end
+      end
+
+    counts = Enum.frequencies(outcomes)
+    assert counts[:some] > 100 and counts[:none] > 10
   end
 
   test "a graph too large for all its edges at once: as heavy as the matcher's own" do

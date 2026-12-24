@@ -36,7 +36,7 @@ A bracket needs one solve, not forty (`direct_optimum/10` in
   added and the solver goes on. No miss is proof for the whole bracket. Which 24 is
   decided by first solving half of the bracket the same way.
 * **Narrow weights.** Within a bracket most criteria are the same for every pair.
-  Only what differs goes into the weight: 40 to 120 bits.
+  Only what differs goes into the weight: 40 to 120 bits, 300 at most.
 * **Many ties**, as with unrated players: one search per player answers which of
   their possible opponents still fit, rather than one search each.
 
@@ -88,10 +88,56 @@ other swaps a rule for one that picks the same players whenever two are exchange
 Three real mistakes turned up on the way. Tournaments showed one, the random graphs
 the other two.
 
+### The solver itself (later the same day)
+
+The solver took nine tenths of a large round. It now does less work for the same
+answer:
+
+* **It starts from good prices.** A small part of the bracket, one player in three, is
+  solved first and gives everybody a price. An auction step then pairs most players
+  before the exact solver starts, which only has to finish the job.
+* **Fewer pairs to start with**: 12 to 24 per player, by the size of the bracket. What
+  was missed is still found by the pass over all the others.
+* **Searches stop when they have their answer**, and an area without an answer is
+  searched once instead of once per player.
+* **Weights in a table** instead of lists, and choices that are made no longer rebuild
+  what is left.
+* **Brackets of up to 12** worked out all 10,395 ways to pair 12 players. The same
+  groups are left over again and again, so each is now worked out once.
+
+ms per round, the same positions as above:
+
+| players | | r2 | r3 | r4 | r5 | r6 | r7 | r8 | r9 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 60 | before | 2.6 | 2.2 | 2.9 | 1.9 | 4.3 | 3.2 | 3.6 | 3.5 |
+| | after | 2.3 | 2.0 | 2.0 | 1.8 | 2.5 | 2.5 | 2.6 | 3.3 |
+| 250 | before | 26 | 25 | 17 | 19 | 19 | 20 | 19 | 27 |
+| | after | 14 | 18 | 13 | 13 | 16 | 16 | 17 | 26 |
+| 500 | before | 84 | 87 | 49 | 61 | 59 | | | |
+| | after | 34 | 40 | 36 | 43 | 42 | | | |
+| 1,000 | before | 413 | 325 | 233 | 222 | 172 | 185 | 189 | 198 |
+| | after | 134 | 122 | 124 | 103 | 108 | 124 | 115 | 126 |
+
+Fifteen tournaments of 985 to 1,001 players and 9 rounds, with five kinds of ratings:
+the slowest round went from 0.75 to 0.24 s, a whole tournament from 1.8 to 1.1 s. A
+tournament of 60 players and 9 rounds went from 26 to 19 ms, with plain FIDE Dutch
+from 29 to 25 ms.
+
+| check | amount | differences |
+|---|---:|---:|
+| all five rules, before against after, 5 to 1,001 players | 66,242 rounds | 0 |
+| other combinations of the rules, the same | 11,706 rounds | 0 |
+| FIDE Dutch, the same, 5 to 996 players | 8,290 rounds | 0 |
+| every shortcut's answer against the filters | 107,879 rounds | 0 |
+| random graphs, before against after | 3,000 graphs | 0 |
+
+One mistake turned up on the way: a starting price could be lower than the exact
+solver allows, and it stopped halfway. The random graphs with few edges showed it, and
+there is a test for it now.
+
 ### What is left
 
-With rated players the solver takes nine tenths of a large round. More edges to start
-with, or fewer, is slower overall; the next gain would be in the solver itself.
+No single step takes more than a few percent of the time any more.
 
 ## Ten thousand players (2026-11-08)
 
