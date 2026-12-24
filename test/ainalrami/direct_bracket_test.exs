@@ -162,19 +162,23 @@ defmodule Ainalrami.DirectBracketTest do
 
   # Real brackets seldom leave the later filters a choice. Graphs with one or two
   # different weights and holes in them do: exchanges between S1 and S2, several ways
-  # to make them, several partners afterwards.
+  # to make them, several partners afterwards. In every other graph the upper half has
+  # few edges to the lower, which takes two exchanges or more.
   test "the filters end on the same matching from the list and from the best matchings" do
     answers =
       for seed <- 1..6_000 do
         draw = fn key, range -> :erlang.phash2({seed, key}, range) end
-        nsgb = 4 + draw.(:size, 7)
-        sgb = max(0, draw.(:mdps, 6) - 2)
+        apart? = rem(seed, 4) > 1
+        nsgb = if apart?, do: 9 + draw.(:size, 4), else: 4 + draw.(:size, 7)
+        sgb = if apart?, do: 0, else: max(0, draw.(:mdps, 6) - 2)
         n = nsgb + rem(nsgb, 2)
         share = Enum.at([50, 65, 85], draw.(:share, 3))
 
         rows =
           for i <- 0..(n - 1) do
-            for j <- max(i + 1, sgb)..(n - 1)//1, draw.({i, j}, 100) < share do
+            for j <- max(i + 1, sgb)..(n - 1)//1,
+                share = if(apart? and i < div(n, 2) and j >= div(n, 2), do: 25, else: share),
+                draw.({i, j}, 100) < share do
               {j, if(j == nsgb, do: 1, else: draw.({:weight, i, j}, 1 + rem(seed, 2)))}
             end
           end
@@ -198,6 +202,17 @@ defmodule Ainalrami.DirectBracketTest do
       end
 
     assert Enum.count(answers, &(&1 == :same)) > 3_000
+  end
+
+  # Filter 4.7 has a choice only among exchanges of the same sum, which random graphs
+  # do not show. Twelve players (0-5 are S1) and exactly two matchings, both with 4 and
+  # 5 leaving S1: one brings in 6 and 9, the other 7 and 8. The first in S2 decides.
+  test "of two exchanges with the same sum, the one with the first of S2" do
+    edges = [{0, 4}, {1, 5}, {2, 6}, {2, 8}, {3, 9}, {3, 11}, {6, 7}, {7, 10}, {8, 11}, {9, 10}]
+    rows = for i <- 0..11, do: for({^i, j} <- edges, do: {j, 0})
+    partners = {4, 5, 8, 11, 0, 1, 7, 6, 2, 10, 9, 3}
+
+    assert Pairing.filters_two_ways(rows, 0, 12) == {partners, partners}
   end
 
   # The pruned walk (`Ainalrami.Pairing`'s "The pruned walk") takes over
