@@ -287,7 +287,8 @@ defmodule Ainalrami.OptimalMatchings do
   perfect matching is one search for all of them: take `v` out and see who can be
   left over in place of the partner it had. Such a matching is a best one if it
   weighs what the others do, which it always does without blossoms in the dual
-  solution; if it weighs less, the rest is solved again for the answer.
+  solution; if it weighs less, the graph is solved once more with a little extra
+  on `v`'s edges, most on the one to the lowest number.
   """
   def settle(%{near: near, mate: mate} = choice, v) do
     case near do
@@ -309,21 +310,43 @@ defmodule Ainalrami.OptimalMatchings do
     adj = fn x -> near |> Map.fetch!(x) |> Map.keys() end
     {free, links} = CardinalityMatching.exposed_instead(adj, held, own, MapSet.new([v]))
 
-    found =
-      lower
-      |> Enum.filter(&MapSet.member?(free, &1))
-      |> Enum.find_value(fn u ->
+    case Enum.filter(lower, &MapSet.member?(free, &1)) do
+      [] ->
+        fix(choice, v, own, mate)
+
+      [u | _] = candidates ->
         paired = held |> CardinalityMatching.expose(u, links) |> Map.put(v, u) |> Map.put(u, v)
 
-        cond do
-          as_heavy?(near, paired, mate) -> {u, paired}
-          paired = solved_with(choice, v, u) -> {u, paired}
-          true -> nil
-        end
+        if as_heavy?(near, paired, mate),
+          do: fix(choice, v, u, paired),
+          else: solve_for(choice, v, candidates ++ [own])
+    end
+  end
+
+  # `settle/2` by solving, `candidates` in the order wanted and the last of them the
+  # partner `v` has: somebody lower or, if none will do, no change. What `v`'s edges
+  # get on top decides nothing once `v` has left, so the edges kept keep the
+  # weights they had.
+  defp solve_for(%{near: near, mate: mate}, v, candidates) do
+    extra = candidates |> Enum.reverse() |> Enum.with_index(1) |> Map.new()
+    span = map_size(extra) + 1
+
+    weighed =
+      Map.new(near, fn {x, row} ->
+        {x,
+         Map.new(row, fn {y, w} ->
+           more =
+             if x == v,
+               do: Map.get(extra, y, 0),
+               else: if(y == v, do: Map.get(extra, x, 0), else: 0)
+
+           {y, w * span + more}
+         end)}
       end)
 
-    {u, paired} = found || {own, mate}
-    fix(choice, v, u, paired)
+    {:ok, paired, tight} = solve_part(weighed)
+    kept = Map.new(tight, fn {x, row} -> {x, Map.take(Map.fetch!(near, x), Map.keys(row))} end)
+    fix(%{near: kept}, v, Map.fetch!(paired, v), Map.merge(mate, paired))
   end
 
   @doc """
@@ -392,19 +415,6 @@ defmodule Ainalrami.OptimalMatchings do
 
       {:ok, paired, tight} = solve_part(near)
       strip(tight, Map.merge(mate, paired))
-    end
-  end
-
-  # A best matching with the pair `{v, u}`, by solving the rest again; `nil` when
-  # there is none.
-  defp solved_with(%{near: near, mate: mate}, v, u) do
-    case near |> without(v) |> without(u) |> solve_part() do
-      {:ok, paired, _tight} ->
-        paired = paired |> Map.put(v, u) |> Map.put(u, v)
-        if as_heavy?(near, paired, mate), do: Map.merge(mate, paired)
-
-      :none ->
-        nil
     end
   end
 

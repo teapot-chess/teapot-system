@@ -92,8 +92,18 @@ defmodule Ainalrami.OptimalMatchingsTest do
     assert Enum.count(found, &(&1 == :none)) > 50 and Enum.count(found, &(&1 == :ok)) > 500
   end
 
+  # A swap can weigh less than the rest only with a blossom in the dual solution, and
+  # `settle/2` then solves again. Few graphs this small get there and still have the
+  # partner at stake: these are the ones among 40,000 where leaving out the partner
+  # the vertex already had gives a wrong answer.
+  @solved_again [8303, 10_447, 11_571, 12_624, 13_825, 13_942, 14_051, 14_290, 14_554, 15_454] ++
+                  [17_525, 27_075, 30_532, 31_022, 31_209, 31_754, 32_564, 35_024, 36_411, 38_329]
+
   test "settling every vertex in turn finds the first best matching" do
-    for {seed, n, rows} <- cases(),
+    larger =
+      for seed <- Enum.concat(1..1000, @solved_again), do: {seed, 10, graph(seed, 10, 70, 3)}
+
+    for {seed, n, rows} <- cases() ++ larger,
         weights = weights(rows),
         [_ | _] = best <- [best(all(n, weights), weights)] do
       {:ok, choice} = OptimalMatchings.open(n, rows)
