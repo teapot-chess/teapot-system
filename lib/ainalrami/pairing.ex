@@ -9681,13 +9681,13 @@ defmodule Ainalrami.Pairing do
 
   defp guarantee(:direct_local),
     do:
-      "The local graph's conditions hold and the direct walk met every rung's bound: " <>
+      "The local graph's conditions hold and the direct bracket met every rung's bound: " <>
         "the bracket's optimum over its own edges, the answer the filters read off it."
 
   defp guarantee({:direct_field, kind}),
     do:
       "Every optimum of the field graph pairs this bracket as its own optimum over " <>
-        "the floaters the field below can take (the #{kind} shape); the direct walk's " <>
+        "the floaters the field below can take (the #{kind} shape); the direct bracket's " <>
         "answer over that pool is the filters'."
 
   defp guarantee(:direct_empty),
@@ -9698,7 +9698,7 @@ defmodule Ainalrami.Pairing do
   defp guarantee(:direct_last),
     do:
       "The last bracket of an odd field: every optimum pairs all but one bye candidate " <>
-        "of least rank, so the direct walk with the bye as its floater is the filters' answer."
+        "of least rank, so the direct bracket with the bye as its floater is the filters' answer."
 
   defp guarantee(:dual_shift),
     do:

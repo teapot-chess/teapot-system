@@ -194,13 +194,20 @@ defmodule Ainalrami.OptimalMatchingsTest do
         end
 
       weights = weights(rows)
-      {:ok, %{mate: mate, tight: tight}} = OptimalMatchings.solve(n, rows)
-      assert map_size(mate) == n
-
       raised = for {{i, j}, w} <- weights, do: {i, j, w + 100_000 * n}
       reference = WeightedMatching.solve(n, raised)
-      assert total(mate, weights) == total(reference, weights), "seed #{seed}"
-      for {i, j} <- reference, do: assert(List.keymember?(elem(tight, i), j, 0), "seed #{seed}")
+
+      # Also from one edge per vertex, which leaves nearly all the work to the pass
+      # over the edges not tried.
+      for start <- [1, 24] do
+        {:ok, %{mate: mate, tight: tight}} = OptimalMatchings.solve(n, rows, start)
+        assert map_size(mate) == n
+        assert total(mate, weights) == total(reference, weights), "seed #{seed}, start #{start}"
+
+        for {i, j} <- reference do
+          assert List.keymember?(elem(tight, i), j, 0), "seed #{seed}, start #{start}"
+        end
+      end
     end
   end
 end

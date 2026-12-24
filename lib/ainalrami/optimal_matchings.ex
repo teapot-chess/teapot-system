@@ -47,16 +47,17 @@ defmodule Ainalrami.OptimalMatchings do
   `{:ok, %{n:, mate:, tight:}}` - `mate` one maximum-weight perfect matching
   (both ends of every pair), `tight` a tuple with every vertex's tight edges as
   `[{neighbour, weight}]`, neighbours ascending - or `:none` when the graph has
-  no perfect matching.
+  no perfect matching. `start` is the number of edges per vertex tried first; it
+  changes the time, never the answer.
   """
-  def solve(n, rows) when is_integer(n) and rem(n, 2) == 0 do
+  def solve(n, rows, start \\ @start) when is_integer(n) and rem(n, 2) == 0 do
     top = Enum.reduce(rows, 0, fn row, acc -> Enum.reduce(row, acc, &max(elem(&1, 1), &2)) end)
     # K edges weigh at least K * raise; fewer weigh less than that.
     raise_by = top * div(n, 2) + 1
 
     # Doubled, as the matcher keeps them.
     full = both_lists(n, rows, &(2 * (&1 + raise_by)))
-    {state, tight} = optimum(n, full, top + raise_by)
+    {state, tight} = optimum(n, full, top + raise_by, start)
 
     if map_size(state.mate) == n do
       tight =
@@ -74,7 +75,7 @@ defmodule Ainalrami.OptimalMatchings do
   end
 
   # The matcher's state, optimal for the whole graph, and the graph's tight edges.
-  defp optimum(n, full, ceiling) when n <= @whole_max do
+  defp optimum(n, full, ceiling, _start) when n <= @whole_max do
     some =
       for i <- 0..(n - 1)//1, {j, w2} <- elem(full, i), i < j, into: %{}, do: {{i, j}, w2}
 
@@ -86,11 +87,13 @@ defmodule Ainalrami.OptimalMatchings do
     price(n, full, some, state, ceiling)
   end
 
-  defp optimum(n, full, ceiling) do
-    y = first_duals(n, full, ceiling)
+  defp optimum(n, full, ceiling, start) do
+    y = first_duals(n, full, ceiling, start)
 
     some =
-      for i <- 0..(n - 1)//1, {j, w2} <- cheapest(elem(full, i), i, y, div(n, 2)), into: %{} do
+      for i <- 0..(n - 1)//1,
+          {j, w2} <- cheapest(elem(full, i), i, y, div(n, 2), start),
+          into: %{} do
         {if(i < j, do: {i, j}, else: {j, i}), w2}
       end
 
@@ -100,7 +103,7 @@ defmodule Ainalrami.OptimalMatchings do
 
   # Duals to start from: those of a graph on half of the vertices, and for the
   # others the least that covers their edges to that half.
-  defp first_duals(n, full, ceiling) do
+  defp first_duals(n, full, ceiling, start) do
     half = div(n, 2)
     sample = Enum.to_list(0..(half - 1)//2) ++ Enum.to_list(half..(n - 1)//2)
     number = sample |> Enum.with_index() |> Map.new()
@@ -112,7 +115,7 @@ defmodule Ainalrami.OptimalMatchings do
         end
       )
 
-    {state, _tight} = optimum(length(sample), part, ceiling)
+    {state, _tight} = optimum(length(sample), part, ceiling, start)
     solved = WeightedMatching.vertex_duals(state)
     known = Map.new(number, fn {v, k} -> {v, Map.fetch!(solved, k)} end)
 
@@ -132,13 +135,13 @@ defmodule Ainalrami.OptimalMatchings do
 
   # Among equals the one nearest to half the graph away first: where many weigh
   # the same, everybody's first choices would otherwise be the same few vertices.
-  defp cheapest(row, i, y, half) do
+  defp cheapest(row, i, y, half, start) do
     own = elem(y, i)
 
     row
     |> Enum.map(fn {j, w2} -> {own + elem(y, j) - w2, abs(abs(i - j) - half), j, w2} end)
     |> Enum.sort()
-    |> Enum.take(@start)
+    |> Enum.take(start)
     |> Enum.map(fn {_cost, _off, j, w2} -> {j, w2} end)
   end
 
@@ -221,7 +224,7 @@ defmodule Ainalrami.OptimalMatchings do
   end
 
   # The worst breaches at each vertex, as `%{{i, j} => weight}`; among equals as in
-  # `cheapest/4`.
+  # `cheapest/5`.
   defp worst(breaches, half) do
     breaches
     |> Enum.map(fn {s, i, j, w2} -> {s, abs(j - i - half), i, j, w2} end)

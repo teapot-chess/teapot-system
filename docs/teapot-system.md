@@ -126,7 +126,7 @@ time: seven in rule 2, five in rule 3, four in rule 4, eight in rule 5.
 Twenty-three were noticed. The other, forgetting a refusal in the last round,
 changes almost nothing, for the reason given under rule 2.
 
-The engine's own 1,612 tests pass (16 more are skipped: they need other programs),
+The engine's own 1,620 tests pass (16 more are skipped: they need other programs),
 and the lab's 50. `float_memory_test.exs`, `colour_memory_test.exs`,
 `bad_luck_test.exs`, `lower_white_test.exs` and `opposition_test.exs` in
 `test/ainalrami/` hold the rules.
@@ -236,11 +236,11 @@ known.
   top half becomes 0.16 for the bottom half.
 * **A pairing is harder to predict by hand.** From round 2 on the order inside a
   score group follows from everybody's opponents, not from the numbers alone.
-* **It is slower, and rule 5 makes it worse**: the engine's fastest shortcut knows
-  FIDE's rules only and is switched off. The slowest round of a tournament on an M1
-  Pro, usually the second: 20 ms with 60 players, 0.9 s with 250, 10.5 s with 500.
-  Without rule 5 that was 20 ms, 0.4 s and 1.4 s; Dutch took at most 8 ms. The
-  shortcut can be taught the rules later.
+* **It takes longer to compute**, though nobody has to wait for it. The slowest round
+  of a tournament on an M1 Pro, usually the second: 4 ms with 60 players, 25 ms with
+  250, 0.09 s with 500, 0.4 s with 1,000. Dutch mostly takes 2 to 15 ms. With 1,000
+  players and ratings that are often equal it can be 0.8 s. How that was done:
+  [performance.md](performance.md).
 
 ## Tried and left out
 
@@ -311,7 +311,7 @@ A proposal for version 1.0. The lines were drawn after the figures were known.
 | Fairer | from 30 players on: refused twice or more at least halved, 4 or more on the bar at least a quarter lower, no half of the seeding more than 0.1 ahead in colours | yes, simulated |
 | No worse | score differences and final order: no loss that matters | yes, simulated; the order is slightly better |
 | Right | 100,000 rounds with all rules, two implementations, no difference | yes: 178,902 |
-| Fast | a round in under 1 second with 1,000 players | no: 10.5 s with 500 |
+| Fast | a round in under 1 second with 1,000 players | yes: 0.4 s, at worst 0.8 s |
 | On paper | the rules in the style of C.04.3, complete enough to program from | no |
 | Real | 20 real tournaments replayed, and one played with it that the arbiter would do again | no |
 

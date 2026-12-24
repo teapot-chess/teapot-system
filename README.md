@@ -47,7 +47,7 @@ There is as much bad luck as before; it is shared more evenly. The new criteria 
 after all of FIDE's, so in a bracket they only choose between pairings that FIDE
 calls equally good. The price: fewer players have no bad luck at all, the same
 colour twice in a row happens up to a tenth more often, a pairing is harder to
-predict by hand, and a round takes longer to compute: seconds from 300 players on.
+predict by hand, and a round takes longer to compute: up to a second with 1,000.
 Tournaments of a dozen players gain little.
 
 So the Teapot system is fairer in who has to float, who has to give up a colour and
