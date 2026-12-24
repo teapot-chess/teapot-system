@@ -8,6 +8,8 @@ a FIDE system. The rules are off unless a caller asks for them with
 `:float_memory`, `:colour_memory`, `:bad_luck`, `:colour_tie` and `:opposition`;
 without them every round is paired exactly as Ainalrami 0.62.0 pairs it.
 
+The complete rules, numbered like C.04.3: [teapot-rules.md](teapot-rules.md).
+
 ## Rule 1: floats
 
 FIDE's criteria C14 to C21 look back two rounds. A float from three rounds ago
@@ -121,6 +123,11 @@ out of three the ratings were in no order at all and one player in seven had non
 
 The rules were also compared one by one, again without a difference.
 
+And not only on a sample: for 5, 6, 7 and 8 players and four rounds, every tournament
+that wins, draws and losses can give, 579,784 positions, was paired by the engine and
+by trying every pairing. No difference. That is one set of ratings a field and nobody
+absent. `teapot/every_result.exs` does it.
+
 Does the comparison notice a mistake? Twenty-four were put in on purpose, one at a
 time: seven in rule 2, five in rule 3, four in rule 4, eight in rule 5.
 Twenty-three were noticed. The other, forgetting a refusal in the last round,
@@ -219,6 +226,84 @@ rated, so that only HV is left:
 In the small field it is the halves, in the larger one the opponents. Why is not
 known.
 
+### Mario Held's comparison
+
+Mario Held compared Dubov with FIDE Dutch in 5,000 tournaments a field ("Swiss Dubov
+and FIDE Swiss (Dutch)", on tec.fide.com). The same set-up with Teapot in Dubov's
+place: nine rounds, 5,000 tournaments a field, the rating is the real strength.
+FIDE Dutch -> Teapot; "=" marks a difference that chance can explain.
+
+| | 68 players, 2150-2615 | 140 players, 1416-2599 | 142 players, 2150-2615 |
+|---|---|---|---|
+| pairs of players in the right order | 83.41 -> 83.44% (=) | 90.05 -> **90.47%** | 83.38 -> **83.67%** |
+| the ten best end this many places off | 6.96 -> 6.64 | 5.03 -> 4.50 | 14.40 -> 13.06 |
+| the best player wins | 18.4 -> 18.6% (=) | 40.9 -> 40.0% (=) | 11.2 -> 12.1% (=) |
+| average place against the ideal, deviation | 3.09 -> 3.00 | 2.68 -> 2.34 | 6.47 -> 6.02 |
+| a player's place moves about, average | 10.03 -> 10.02 (=) | 12.74 -> 12.21 | 20.75 -> 20.50 |
+| spread of the opponents on the same score, Elo | 43 -> 38 | 79 -> 67 | 45 -> 38 |
+| refused a colour twice or more | 14.6 -> 3.4% | 8.9 -> 0.8% | 10.3 -> 0.9% |
+| floated the same way twice or more | 17.7 -> 9.0% | 6.2 -> 2.7% | 7.1 -> 2.4% |
+| 4 or more on the bar | 9.3 -> 5.4% | 2.7 -> 1.3% | 3.2 -> 1.2% |
+| average opponents of players with 8 points | 2479 -> 2468 | 2271 -> 2233 | 2482 -> 2472 |
+
+Held found that Dubov evens out the opponents but puts the average place further from
+the ideal than Dutch. Teapot evens them out and brings it nearer.
+
+The last row is the price: the path of the players at the top is a little easier, as
+Held found for Dubov too. With 140 players the spread of the opponents does not get
+smaller for the players on 8 points and more.
+
+With ratings that are 100 points off (2,000 tournaments a field) the right order gains
+0.28 +- 0.11, 0.63 +- 0.05 and 0.58 +- 0.07.
+
+Played again with other seeds, 12,000, 5,000 and 5,000 tournaments: the best player wins
+18.9 -> 18.9, 40.1 -> 39.7 and 11.2 -> 11.4% (all chance, margins 1.0, 1.9 and 1.2), the
+ten best are 7.0 -> 6.7, 5.0 -> 4.5 and 14.5 -> 13.0 places off, and of the true top three
+1.04 -> 1.08, 1.91 -> 1.93 and 0.68 -> 0.73 finish in the top three (more than chance in all
+three fields). `teapot/best_wins.exs` does it.
+
+What is not the same as his: only his first ten ratings of the last two fields are
+published, the others were filled in evenly; the first field was given the shape of the
+third. The chance of a draw was chosen so that Dutch comes near his Dutch figures (7.5
+points occurs in 40.8, 77.1 and 69.1% of the tournaments; his: 44.3, 76.2 and 57.5%).
+
+His worked example (14 players, 6 rounds, 2016 rules): FIDE Dutch of 2026 pairs all six
+rounds as he does, colours included. Teapot, from the same positions, gives other
+opponents in rounds 2 and 4 and only other colours in rounds 5 and 6.
+
+`teapot/held.exs`, `held_report.exs` and `held_example.exs` in the `lab` folder repeat
+all this.
+
+### One round, two systems
+
+The same position paired by both, 120,000 times (half from tournaments played with
+Dutch, half with Teapot). Per 1,000 rounds, FIDE Dutch -> Teapot:
+
+| | 30 players | 31 players | 60 players |
+|---|---|---|---|
+| games between different scores | 3,722 -> 3,722 | 3,095 -> 3,095 | 4,493 -> 4,492 |
+| refused colours | 3,546 -> 3,551 | 3,155 -> 3,159 | 5,843 -> 5,844 |
+| refused with colours already uneven | 1,672 -> 1,674 | 1,143 -> 1,154 | 2,802 -> 2,805 |
+| same float again within two rounds | 1,271 -> 1,269 | 870 -> 871 | 1,255 -> 1,254 |
+| refused somebody refused before | 756 -> 232 | 551 -> 179 | 1,595 -> 417 |
+| floated somebody the same way as before | 1,951 -> 1,668 | 1,583 -> 1,220 | 2,352 -> 1,684 |
+
+So a round costs the same by FIDE's own yardsticks, and hits somebody who was hit
+before far less often. `teapot/one_round.exs` does it.
+
+### Twenty real tournaments, paired again
+
+Twenty Swiss tournaments of Lichess (22 to 24 December 2026, 170 rounds, 2,468 games),
+every round from its real position: both systems pair them all. Refused colours 457 and
+457, games between different scores 506 and 506; refused before and again 101 -> 68,
+floated the same way as before 502 -> 474.
+
+The same fields played on with made-up results, players with four games or more: with
+the real comings and goings refused twice or more goes from 14.1 to 11.7% and floated
+the same way twice or more from 39.1 to 38.3% (chance); with everybody present from 11.5
+to 4.5% and from 17.5 to 13.5%. Where many players leave there is little left to choose.
+`teapot/real.exs` does it; the files are not in the repository.
+
 ## What it costs
 
 * **Fewer players get away with nothing.** The bad luck does not go away, it is
@@ -293,7 +378,8 @@ known.
 
 ## What is not known
 
-* Everything above is simulated. No real tournament has been paired with it.
+* No tournament has been played with it. The real ones above were only paired again,
+  and they were online, with many players leaving.
 * The big comparison has no absences or forfeits (the check against the lab has).
 * Engine and lab have the same author. They would share a wrong idea of a rule.
 
@@ -311,8 +397,8 @@ A proposal for version 1.0. The lines were drawn after the figures were known.
 | No worse | score differences and final order: no loss that matters | yes, simulated; the order is slightly better |
 | Right | 100,000 rounds with all rules, two implementations, no difference | yes: 178,902 |
 | Fast | a round in under 1 second with 1,000 players | yes: 0.13 s, at worst 0.3 s |
-| On paper | the rules in the style of C.04.3, complete enough to program from | no |
-| Real | 20 real tournaments replayed, and one played with it that the arbiter would do again | no |
+| On paper | the rules in the style of C.04.3, complete enough to program from | written: teapot-rules.md; nobody else has programmed from it |
+| Real | 20 real tournaments replayed, and one played with it that the arbiter would do again | half: 20 replayed, online ones |
 
 Up to the freeze a rule was only added if it made something measurably fairer in
 nearly every field and nothing measurably worse. Of the ideas so far five passed;

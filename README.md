@@ -47,21 +47,28 @@ There is as much bad luck as before; it is shared more evenly. The new criteria 
 after all of FIDE's, so in a bracket they only choose between pairings that FIDE
 calls equally good. The price: fewer players have no bad luck at all, the same
 colour twice in a row happens up to a tenth more often, a pairing is harder to
-predict by hand, and a round takes longer to compute: up to a second with 1,000.
-Tournaments of a dozen players gain little.
+predict by hand, and a round takes longer to compute: 0.13 seconds with 1,000 players,
+0.3 at worst. Tournaments of a dozen players gain little.
 
 So the Teapot system is fairer in who has to float, who has to give up a colour and
 who gets the strong opponents. The final order is slightly better too, by less than
 what one more round usually gives.
 
-The exact rules, all numbers, the checks and what is not known yet:
-[docs/teapot-system.md](docs/teapot-system.md).
+* [The complete rules](docs/teapot-rules.md), numbered like FIDE's C.04.3.
+* [All numbers](docs/teapot-system.md), the checks, what was tried and left out, and
+  what is not known yet. It includes Mario Held's comparison of Dubov and Dutch,
+  repeated with Teapot in Dubov's place.
 
 ## Status
 
-An experiment. With all five rules it has been compared with a second
-implementation on 178,902 rounds without a difference, but every tournament so far was simulated. **It is
-not a FIDE system**: a tournament paired with it is not paired by the Dutch
+An experiment. The five rules are frozen since 24 December 2026: the pairings only
+change to mend a mistake, or when real tournaments show something the simulations do
+not. With all five it has been compared with a second implementation on 178,902 random
+rounds, and on every position that four rounds with 5 to 8 players can give, without a
+difference. Both have the same author.
+
+Twenty real tournaments were paired again with it. None has been played with it yet.
+**It is not a FIDE system**: a tournament paired with it is not paired by the Dutch
 system.
 
 ## In the code
