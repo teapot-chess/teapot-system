@@ -37,7 +37,7 @@ defmodule Ainalrami.OptimalMatchings do
   @whole_max 40
   # Edges per vertex to start with, and how many of the worst are added per
   # vertex and pass.
-  @start 12
+  @start 24
   @add 4
 
   @doc """
