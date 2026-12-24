@@ -179,3 +179,43 @@ jobs:
 
     - name: Build the escript
       run: mix escript.build
+
+  # teapot/ is the system as a package: the engine's changed files under names of
+  # their own, on top of the published Ainalrami instead of the copy in this
+  # repository. Its tests also say when those files are behind.
+  package:
+    name: Package (teapot)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: teapot
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Set up Elixir
+      uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+      with:
+        elixir-version: '1.20'
+        otp-version: '29.2'
+
+    - name: Restore build cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          teapot/deps
+          teapot/_build
+        key: ${{ runner.environment }}-${{ runner.os }}-teapot-${{ hashFiles('teapot/mix.lock') }}
+        restore-keys: ${{ runner.environment }}-${{ runner.os }}-teapot-
+
+    - name: Install dependencies
+      run: mix deps.get --check-locked
+
+    - name: Compile
+      run: mix compile --warnings-as-errors
+
+    - name: Check formatting
+      run: mix format --check-formatted
+
+    - name: Run tests
+      run: mix test

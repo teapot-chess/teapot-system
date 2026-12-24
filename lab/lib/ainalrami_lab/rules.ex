@@ -137,7 +137,10 @@ defmodule AinalramiLab.Rules do
     end
   end
 
-  @doc "[C1] and [C3] under the variant."
+  @doc """
+  [C1] and [C3] under the variant, and the organiser's own pairs who must not meet:
+  a player may carry a set of them as `:forbidden`.
+  """
   def legal?(pos, a, b, %Variant{} = v) do
     pa = pos.players[a]
     pb = pos.players[b]
@@ -145,6 +148,7 @@ defmodule AinalramiLab.Rules do
     cond do
       a == b -> false
       v.rematches == :forbidden and MapSet.member?(pa.opponents, b) -> false
+      match?(%{forbidden: _}, pa) and MapSet.member?(pa.forbidden, b) -> false
       v.c3 == :on and c3_conflict?(pa, pb) -> false
       true -> true
     end

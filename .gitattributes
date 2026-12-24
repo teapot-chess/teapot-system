@@ -48,3 +48,6 @@ test/fixtures/interop/** -text
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
+
+# Written by teapot/sync.exs from lib/ainalrami; folded in a pull request.
+teapot/lib/teapot/** linguist-generated
